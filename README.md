@@ -1,3 +1,5 @@
+
+
 # 📸 Immich Album Downloader
 
 **Your one-stop CLI tool for backing up Immich albums like a pro.**
@@ -71,6 +73,7 @@ Existing `.env` files and env var names continue working. CLI flags override sav
 ```bash
 bun run download       # Interactive mode - select albums
 bun run download:all   # Download all albums (quick start)
+bun run download:resume # Resume previously failed downloads
 ```
 
 **Docker (using pre-built image from GitHub Container Registry):**
