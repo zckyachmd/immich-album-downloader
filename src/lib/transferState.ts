@@ -27,7 +27,7 @@ interface ItemRow { relative: string; source_identity: string; status: ItemStatu
 const fail = () => new AppError("Durable transfer state could not be safely established or updated", "TRANSFER_STATE");
 const conflict = () => new AppError("Transfer journal contains an unresolved destination conflict", "TRANSFER_CONFLICT");
 const now = () => Date.now();
-const APPLICATION_ID = 0x494d4a31; // IMJ1, private transfer-journal schema
+export const TRANSFER_JOURNAL_APPLICATION_ID = 0x494d4a31; // IMJ1, private transfer-journal schema
 function relativePath(s: string): string {
   const parts = s.split(path.sep);
   if (parts.length !== 2 || parts.some(p => !p || p === "." || p === ".." || path.basename(p) !== p || /[\\/\u0000]/.test(p)) || path.isAbsolute(s)) throw fail();
@@ -87,11 +87,11 @@ export class TransferState {
             intent_id TEXT NOT NULL REFERENCES intents(id), verified_ms INTEGER NOT NULL, PRIMARY KEY(album_id,asset_id));
           CREATE INDEX intent_pending ON intents(status,job_id);
           CREATE INDEX item_recent ON items(album_id,asset_id,updated_ms);
-          PRAGMA application_id=${APPLICATION_ID}; PRAGMA user_version=1;`);
+          PRAGMA application_id=${TRANSFER_JOURNAL_APPLICATION_ID}; PRAGMA user_version=1;`);
         db.prepare("INSERT INTO scope VALUES(1,?,?)").run(lock.root,scopeId);
         db.exec("COMMIT");
       } else {
-        if (version !== 1 || marker !== APPLICATION_ID) throw fail();
+        if (version !== 1 || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
         const scope = db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
         if (scope?.root !== lock.root || scope?.scope_id !== scopeId) throw fail();
         db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");

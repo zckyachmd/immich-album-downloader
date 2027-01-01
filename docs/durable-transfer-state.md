@@ -16,4 +16,23 @@ This extends the original-transfer contract. The active downloader now uses a pr
 - Different lexical destination aliases have conservative separate state scopes unless identical configuration; lock converges on canonical root. Credential rotations/other profiles do not inherit old proofs. No automatic old DB/media migration. Users should use the same selected scope to reconcile.
 - Portable filesystem API does not defend against an adversarial same-UID process modifying paths exactly between identity check and link/unlink. Non-owned/unrecognized temp files are never glob-deleted. The lock is for cooperative invocations; it is not a security boundary for other apps.
 - No byte-range resume, no historical media deletion, no remote checksum assumption; `local-only` means locally recorded original bytes matched, not that server content remained unchanged.
-- P4c still needs status/history/verify visibility, structured conflict details/resolution and exact job resume UI. P4d must implement explicit legacy migration and consistent backup/restore, leaving existing media/source unchanged. Legacy state maintenance remains disabled in production CLI.
+- P4c provides read-only status/history/verify visibility as described below. Explicit conflict resolution and exact job-ID resume remain follow-up work. P4d must implement explicit legacy migration and consistent backup/restore, leaving existing media/source unchanged. Legacy state maintenance remains disabled in production CLI.
+
+
+## P4c read-only commands
+
+Use the same profile, credential and destination as the original download. The normal profile `status` still works without an API key. The following commands resolve the exact transfer scope but **never call the Immich server**:
+
+```sh
+immich-album-downloader --profile home status --transfers
+immich-album-downloader --profile home history --limit 20 --offset 0
+immich-album-downloader --profile home history <job-uuid> --limit 100
+immich-album-downloader --profile home verify
+immich-album-downloader --profile home verify --album <album-uuid> --json
+```
+
+- `status --transfers` distinguishes no journal, previous scoped legacy ledger detected but not migrated, current journal, historical proofs, unfinished jobs and unresolved intents. A stale running marker is only shown as interrupted-pending-recovery after acquiring the existing lock. It does not start recovery.
+- `history` lists bounded pages (1–100 records), newest job first; exact job ID lists original item state and relative destination path. No raw response, credentials or remote digest is printed.
+- `verify` re-hashes **all selected recorded local proofs**, optionally restricted to an album UUID. It reports verified-local, historically remote-verified, missing, changed, unsafe and unresolved counts (issue details capped at 100; aggregate counts are complete). Empty/no-proofs, missing/changed/unsafe/unresolved originals exit 5, with a structured result in machine JSON. An exit 0 certifies only the recorded local proof set, not completeness of a remote server or current remote bytes. It never rewrites proofs or republish/downloads files.
+- Read operations use the existing destination coordination file without creation. Active job lock contention returns bounded busy; wait for current job to finish. If destination/coordination metadata is unavailable, fail closed instead of creating it. Clean SQLite journal is opened immutable only under lock because ordinary read-only WAL open may create sidecars; a pending WAL is read via a private stable temporary DB+WAL copy, never original checkpoint or recovery. A hard-killed reader may leave that private temp snapshot; no source files are deleted. Synthetic tests compare source DB/WAL/SHM, file inventory, content hashes and inode identities before/after.
+- The known old scoped `downloads.db` is identified only by regular/private file presence, never treated as proof. No arbitrary CWD legacy data discovery or import. P4d handles explicit verified migration.

@@ -9,7 +9,7 @@ const LOCK_FILE = "destination-lock.sqlite";
 const MAX_WAIT_MS = 2_000;
 
 export class DestinationLockError extends AppError {}
-export interface DestinationLockOptions { timeoutMs?: number; signal?: AbortSignal }
+export interface DestinationLockOptions { timeoutMs?: number; signal?: AbortSignal; existingOnly?: boolean }
 export interface DestinationLock {
   readonly root: string;
   assertHeld(): Promise<void>;
@@ -60,18 +60,18 @@ export async function acquireDestinationLock(outputDir: string, options: Destina
   let db: DatabaseSync | undefined;
   let held = false;
   try {
-    await fs.mkdir(requested, { recursive: true, mode: 0o700 });
+    if (!options.existingOnly) await fs.mkdir(requested, { recursive: true, mode: 0o700 });
     const rootInfo = await fs.lstat(requested);
     assertRoot(rootInfo);
     const root = await fs.realpath(requested);
     if (root === path.parse(root).root || !same(rootInfo, await fs.lstat(root))) throw invalid();
     const directory = path.join(root, LOCK_DIR);
-    await fs.mkdir(directory, { mode: 0o700 }).catch(error => { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; });
+    if (!options.existingOnly) await fs.mkdir(directory, { mode: 0o700 }).catch(error => { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; });
     const directoryInfo = await fs.lstat(directory);
     assertPrivate(directoryInfo, true);
     if (await fs.realpath(directory) !== directory) throw invalid();
     const lockFile = path.join(directory, LOCK_FILE);
-    try {
+    if (!options.existingOnly) try {
       const handle = await fs.open(lockFile, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
       try { assertPrivate(await handle.stat(), false); }
       finally { await handle.close(); }
@@ -137,6 +137,7 @@ export async function acquireDestinationLock(outputDir: string, options: Destina
       try { db.close(); } catch { /* preserve original failure */ }
     }
     if (error instanceof AppError) throw error;
+    if (options.existingOnly && notFound(error)) throw new DestinationLockError("Existing destination coordination is unavailable", "DESTINATION_UNAVAILABLE");
     throw failure();
   }
 }

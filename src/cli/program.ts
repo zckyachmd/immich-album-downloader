@@ -10,6 +10,8 @@ import { normalizeBaseUrl, ProfileStore, validateApiKey, type Profile } from "..
 import { explicitCredential, type CredentialOptions } from "../config/credentials";
 import { resolveRuntimeConfig, type RuntimeOptions } from "../config/runtime";
 import { executeDownload } from "../app";
+import { JournalIntegrityError, transferStatus, transferHistory, verifyTransferProofs } from "../lib/journalRead";
+import { id as checkedAlbumId } from "../immich/contracts/normalize";
 import type { AppConfig } from "../lib/config";
 import type { CliArgs } from "../lib/types";
 
@@ -74,8 +76,13 @@ function fail(command: string, error: unknown, json: boolean): number {
   const message = redactActiveSecrets(error instanceof ConfigurationError ? error.message : labelFor(code));
   const rawReason = getErrorCode(error);
   const reasonCode = rawReason && /^[A-Z0-9_]{1,64}$/.test(rawReason) ? rawReason : code === 2 ? "INVALID_COMMAND" : "UNEXPECTED_ERROR";
-  if (json) console.log(JSON.stringify({ schemaVersion: 1, command, status: "error", code, reasonCode, message, ...(error instanceof IncompleteEnumerationError && error.outcome ? { data: error.outcome } : {}) }));
-  else console.error(message);
+  const outcome = error instanceof JournalIntegrityError ? error.report : error instanceof IncompleteEnumerationError ? error.outcome : undefined;
+  const guidance = reasonCode === "DESTINATION_BUSY" ? "Destination is busy. Retry after the current job finishes."
+    : reasonCode === "DESTINATION_UNAVAILABLE" ? "Existing destination coordination is unavailable; no state was changed."
+    : reasonCode === "TRANSFER_STATE" ? "The selected local transfer state cannot be read safely."
+    : reasonCode === "TRANSFER_JOB_NOT_FOUND" ? "Job not found in the selected transfer scope." : message;
+  if (json) console.log(JSON.stringify({ schemaVersion: 1, command, status: "error", code, reasonCode, message: guidance, ...(outcome ? { data: safeResult(outcome) } : {}) }));
+  else { console.error(guidance); if(outcome) console.error(JSON.stringify(safeResult(outcome),null,2)); }
   return code;
 }
 
@@ -222,8 +229,36 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
   program.command("logout").action(async (_opts, cmd) => execute("logout", () => {
     store.logout(selected(store, globalOptions(cmd))); return "Saved credential removed. Profile, state and media preserved.";
   })());
-  program.command("status").description("Show local profile status; no network")
-    .action(async (_opts, cmd) => execute("status", () => publicProfile(store, selected(store, globalOptions(cmd))))());
+  baseCommand(program.command("status").description("Show profile or exact local transfer state; no network"))
+    .option("--transfers","inspect the selected scoped journal without writing state")
+    .action(async (_opts, cmd) => execute("status", async () => {
+      const opts = allOptions<RuntimeOptions & {transfers?:boolean}>(cmd);
+      if(!opts.transfers) return publicProfile(store,selected(store,opts));
+      const config=await resolveRuntimeConfig(opts,store);
+      configureLogging({secrets:[config.apiKey]});
+      return transferStatus(config.defaultOutput);
+    })());
+  baseCommand(program.command("history [job-id]").description("List local transfer jobs, or inspect one job; no network"))
+    .option("--limit <n>","records per page (1–100)",positive,20)
+    .option("--offset <n>","record offset",positive,0)
+    .action(async (jobId:string|undefined,_opts,cmd)=>execute("history",async()=>{
+      const opts=allOptions<RuntimeOptions & {limit:number;offset:number}>(cmd);
+      if(jobId&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(jobId))throw new ConfigurationError("A valid transfer job UUID is required.");
+      if(opts.limit<1||opts.limit>100||opts.offset>1_000_000)throw new ConfigurationError("Invalid history pagination.");
+      const config=await resolveRuntimeConfig(opts,store);
+      configureLogging({secrets:[config.apiKey]});
+      return transferHistory(config.defaultOutput,jobId,{limit:opts.limit,offset:opts.offset});
+    })());
+  baseCommand(program.command("verify").description("Re-hash exact recorded local originals; no remote checks or file changes"))
+    .option("--album <id>","limit verification to one album UUID")
+    .action(async (_opts,cmd)=>execute("verify",async()=>{
+      const opts=allOptions<RuntimeOptions & {album?:string}>(cmd);
+      let albumId:string|undefined;
+      if(opts.album){try{albumId=checkedAlbumId(opts.album,"album ID");}catch{throw new ConfigurationError("A valid album UUID is required.");}}
+      const config=await resolveRuntimeConfig(opts,store);
+      configureLogging({secrets:[config.apiKey]});
+      return verifyTransferProofs(config.defaultOutput,albumId);
+    })());
   baseCommand(program.command("doctor").description("Check runtime, paths and optionally server connection"))
     .option("--check-connection").action(async (_opts, cmd) => execute("doctor", async () => {
       const opts = allOptions<RuntimeOptions & { checkConnection?: boolean }>(cmd);
@@ -276,7 +311,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       return 0;
     }
     const legacyFlags = ["--all", "-a", "--only", "--exclude", "-e", "--dry-run", "-d", "--resume-failed", "-R"];
-    const explicit = ["profile", "setup", "login", "logout", "status", "doctor", "albums", "download", "reset"];
+    const explicit = ["profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "reset"];
     const input = argv[0].startsWith("-") && argv.some(a => legacyFlags.includes(a)) && !argv.some(a => explicit.includes(a))
       ? ["download", ...argv] : argv;
     await program.parseAsync(input, { from: "user" });
