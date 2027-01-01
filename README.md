@@ -12,6 +12,10 @@ Read-only, resumable album-original downloader for Immich. Built for Node.js, wi
 - Manage named profiles and local credentials independently from media and transfer state.
 - Import recognized old SQLite history explicitly; backup/restore/reset scoped journals with a reviewed plan and independent backup. Imported history is not file proof.
 
+## Preview
+
+[Watch the CLI walkthrough (MP4, 42 seconds)](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) — actual synthetic fixture execution: setup, album selection, dry-run, failed transfer, exact resume and local verification. No personal media or credentials.
+
 ## Quick start (local source)
 
 Requires Node.js **24+** and npm (Node 24 and 26 are tested). No Bun runtime or dependency.
@@ -78,6 +82,7 @@ Mount owner-private state and media directories when running transfers. The cand
 - [Immich contracts](docs/IMMICH-CONTRACTS.md) — exact-tag API behavior and boundaries.
 - [Transfer integrity](docs/transfer-integrity.md) — no-clobber publication and local proof.
 - [Durable transfer state](docs/durable-transfer-state.md) — history, conflicts, migration, backup/restore/reset.
+- [Changelog](CHANGELOG.md) — verified changes since the rewrite.
 - [Synthetic CLI walkthrough](docs/CLI-WALKTHROUGH.md) — observed preview scenes and limits.
 - [Security](SECURITY.md) · [License](LICENSE.md)
 

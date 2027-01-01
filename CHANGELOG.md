@@ -1,0 +1,37 @@
+# Changelog
+
+This file records user-visible changes from the current rewrite onward. It uses an **Unreleased** section until a release version and publication have actually been approved. Maintainers should update it for each user-visible change; at release, move the reviewed entries into the confirmed version heading and date, and open a new Unreleased section. Do not assign a release date to a private candidate.
+
+## Unreleased
+
+This is the Node.js rewrite after the existing `v1.0.14` tag. Package metadata is still 1.0.14 and `private: true`; this is not a second published 1.0.14 release. Public npm/npx publication remains blocked.
+
+### Added
+
+- Named server profiles, interactive setup, protected credential input, explicit login validation, logout and connection diagnostics.
+- Exact-tag fixture contracts for Immich 1.143.0 (late-v1 legacy), 2.0.0, 3.0.0, 3.2.0, 3.4.1, 4.0.0 and 4.0.1; unsupported or unreviewed contracts fail closed.
+- Bounded album enumeration, explicit selection, dry-run planning and structured JSON outcomes for automation.
+- Original media streaming with exclusive no-overwrite publication, local SHA-256 proof and deterministic collision-safe paths.
+- Scope-bound SQLite journal, cross-process destination coordination, crash reconciliation, transfer history and read-only local verification.
+- Exact job-ID resume, guarded conflict acknowledgment, explicit history-only legacy import, verified backup/restore and backup-protected state reset.
+- Node 24/26 synthetic integration and source characterization tests; bounded actual official v4.0.1 local-server workflow evidence.
+- Updated setup, security, integrity and troubleshooting guides, with a silent, synthetic CLI walkthrough video.
+
+### Changed
+
+- Node.js 24+ and npm replace Bun as the runtime, build and test workflow.
+- Commands use explicit profile and credential scope; no implicit current-directory .env, unscoped legacy database maintenance or raw command-line API keys.
+- Local downloads and journal are scoped by profile, server, credential and destination. Prior media and legacy history are not implicitly adopted, rewritten or deleted.
+- TLS verification is mandatory for HTTPS; custom trust uses Node's CA bundle rather than disabling certificate checks.
+- Partial transfers are explicit nonzero outcomes. Repeat downloads re-hash qualified local originals before skipping.
+- Candidate distribution is release-gated. The preview video belongs to the repository, not the npm tarball.
+
+### Fixed
+
+- Valid empty album display labels no longer block the selected album; the stable album UUID remains authoritative.
+- Unbounded/nonprogressing pagination, incomplete enumeration, unknown payloads and unsupported versions are rejected instead of producing false success.
+- Duplicate/colliding names do not overwrite originals; interrupted or failed publication does not invent completed file proof.
+
+## Historical baseline — v1.0.14
+
+The existing Git tag `v1.0.14` points to commit `13c1582`. It predates this rewrite. This changelog starts with the changes above; it does not reconstruct earlier historical releases or assert when any package was published. See the repository's historical tags and commits for earlier implementation details.
