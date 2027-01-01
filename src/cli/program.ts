@@ -12,6 +12,7 @@ import { resolveRuntimeConfig, type RuntimeOptions } from "../config/runtime";
 import { executeDownload } from "../app";
 import { JournalIntegrityError, transferStatus, transferHistory, verifyTransferProofs } from "../lib/journalRead";
 import { id as checkedAlbumId } from "../immich/contracts/normalize";
+import { migrateLegacyState, backupTransferState, restoreTransferState, listLegacyImports } from "../lib/stateMaintenance";
 import type { AppConfig } from "../lib/config";
 import type { CliArgs } from "../lib/types";
 
@@ -80,7 +81,13 @@ function fail(command: string, error: unknown, json: boolean): number {
   const guidance = reasonCode === "DESTINATION_BUSY" ? "Destination is busy. Retry after the current job finishes."
     : reasonCode === "DESTINATION_UNAVAILABLE" ? "Existing destination coordination is unavailable; no state was changed."
     : reasonCode === "TRANSFER_STATE" ? "The selected local transfer state cannot be read safely."
-    : reasonCode === "TRANSFER_JOB_NOT_FOUND" ? "Job not found in the selected transfer scope." : message;
+    : reasonCode === "TRANSFER_JOB_NOT_FOUND" ? "Job not found in the selected transfer scope."
+    : reasonCode === "STATE_SIDECAR_PRESENT" ? "SQLite sidecar present. Use a closed, checkpointed snapshot; nothing was overwritten."
+    : reasonCode === "STATE_SCOPE_MISMATCH" ? "Backup belongs to a different profile, credential or destination."
+    : reasonCode === "STATE_DESTINATION_EXISTS" ? "Backup path already exists; nothing overwritten."
+    : reasonCode === "STATE_PLAN_CHANGED" ? "State changed after preview. Run preview again."
+    : reasonCode === "STATE_UNSAFE" ? "State source, destination or schema could not be safely verified."
+    : reasonCode === "STATE_IMPORT_NOT_FOUND" ? "Legacy import not found in this scope." : message;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command, status: "error", code, reasonCode, message: guidance, ...(outcome ? { data: safeResult(outcome) } : {}) }));
   else { console.error(guidance); if(outcome) console.error(JSON.stringify(safeResult(outcome),null,2)); }
   return code;
@@ -291,6 +298,37 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       configureLogging({ secrets: [config.apiKey] });
       return executeDownload(downloadArgs({ ...opts, output: config.defaultOutput }), config);
     })());
+  const state=program.command("state").description("Explicit local transfer-state maintenance; media preserved");
+  baseCommand(state.command("migrate").description("Preview or explicitly import old SQLite history, never file proofs"))
+    .requiredOption("--from <absolute-file>","closed private legacy downloads.db")
+    .option("--apply","apply the exact reviewed preview").option("--yes").option("--plan-hash <sha256>")
+    .action(async (_opts,cmd)=>execute("state migrate",async()=>{
+      const opts=allOptions<RuntimeOptions & {from:string;apply?:boolean;yes?:boolean;planHash?:string}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return migrateLegacyState(config.defaultOutput,opts.from,opts);
+    })());
+  baseCommand(state.command("imports [source-hash]").description("List explicit imported historical records (unverified)"))
+    .option("--limit <n>","records per page (1–100)",positive,20).option("--offset <n>","record offset",positive,0)
+    .action(async (sourceHash:string|undefined,_opts,cmd)=>execute("state imports",async()=>{
+      const opts=allOptions<RuntimeOptions & {limit:number;offset:number}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return listLegacyImports(config.defaultOutput,sourceHash,opts.limit,opts.offset);
+    })());
+  baseCommand(state.command("backup").description("Publish a consistent verified local journal backup, never overwrite"))
+    .requiredOption("--to <absolute-file>")
+    .action(async (_opts,cmd)=>execute("state backup",async()=>{
+      const opts=allOptions<RuntimeOptions & {to:string}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return backupTransferState(config.defaultOutput,opts.to);
+    })());
+  baseCommand(state.command("restore").description("Preview or explicitly restore a verified same-scope backup; never touch media"))
+    .requiredOption("--from <absolute-file>").option("--apply").option("--yes").option("--plan-hash <sha256>")
+    .option("--pre-backup <absolute-file>","new verified backup required before replacing existing state")
+    .action(async (_opts,cmd)=>execute("state restore",async()=>{
+      const opts=allOptions<RuntimeOptions & {from:string;apply?:boolean;yes?:boolean;planHash?:string;preBackup?:string}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return restoreTransferState(config.defaultOutput,opts.from,opts);
+    })());
   program.command("reset <scope>").option("--yes").action(async (scope: string, _opts, cmd) => execute("reset", () => {
     if (scope !== "config") throw new ConfigurationError("State/cache/all reset is deferred until the verified job-state migration. No files changed.");
     const opts = allOptions<{ yes?: boolean }>(cmd);
@@ -311,7 +349,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       return 0;
     }
     const legacyFlags = ["--all", "-a", "--only", "--exclude", "-e", "--dry-run", "-d", "--resume-failed", "-R"];
-    const explicit = ["profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "reset"];
+    const explicit = ["profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "state", "reset"];
     const input = argv[0].startsWith("-") && argv.some(a => legacyFlags.includes(a)) && !argv.some(a => explicit.includes(a))
       ? ["download", ...argv] : argv;
     await program.parseAsync(input, { from: "user" });

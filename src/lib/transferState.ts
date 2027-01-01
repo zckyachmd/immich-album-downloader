@@ -9,6 +9,7 @@ import type { DestinationLock } from "./destinationLock";
 import type { TransferIntentPaths, TransferIdentity, TransferJournalHooks, TransferReceipt } from "./atomicTransfer";
 import { inspectExisting } from "./transferPaths";
 
+export interface LegacyHistoryRecord { albumId:string; assetId:string; status:"downloaded"|"failed"|"skip"; reportedAt:number|null }
 export interface PlannedOriginal {
   albumId: string;
   assetId: string;
@@ -91,10 +92,19 @@ export class TransferState {
         db.prepare("INSERT INTO scope VALUES(1,?,?)").run(lock.root,scopeId);
         db.exec("COMMIT");
       } else {
-        if (version !== 1 || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
+        if ((version !== 1 && version !== 2) || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
         const scope = db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
         if (scope?.root !== lock.root || scope?.scope_id !== scopeId) throw fail();
         db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
+      }
+      if(version!==2){
+        db.exec(`BEGIN IMMEDIATE;
+          CREATE TABLE legacy_imports(source_hash TEXT PRIMARY KEY, imported_ms INTEGER NOT NULL, total INTEGER NOT NULL);
+          CREATE TABLE legacy_records(source_hash TEXT NOT NULL REFERENCES legacy_imports(source_hash), album_id TEXT NOT NULL, asset_id TEXT NOT NULL,
+            reported_status TEXT NOT NULL CHECK(reported_status IN ('downloaded','failed','skip')), reported_ms INTEGER,
+            PRIMARY KEY(source_hash,album_id,asset_id));
+          PRAGMA user_version=2;
+          COMMIT;`);
       }
       return new TransferState(db, lock);
     } catch { db?.close(); throw fail(); }
@@ -109,6 +119,18 @@ export class TransferState {
     const row = this.db.prepare("SELECT relative,source_identity,status FROM items WHERE job_id=? AND album_id=? AND asset_id=?").get(jobId,request.albumId,request.assetId) as unknown as ItemRow | undefined;
     if (!row || row.relative !== request.relative || row.source_identity !== request.sourceIdentity) throw fail();
     return row;
+  }
+  async importLegacy(sourceHash:string,records:LegacyHistoryRecord[]):Promise<{ imported:number; alreadyImported:boolean }>{
+    await this.lock.assertHeld();
+    if(!/^[a-f0-9]{64}$/.test(sourceHash)||records.length>250_000)throw fail();
+    return this.transaction(()=>{
+      const existing=this.db.prepare("SELECT total FROM legacy_imports WHERE source_hash=?").get(sourceHash);
+      if(existing){if(existing.total!==records.length)throw fail();return {imported:0,alreadyImported:true};}
+      this.db.prepare("INSERT INTO legacy_imports VALUES(?,?,?)").run(sourceHash,now(),records.length);
+      const insert=this.db.prepare("INSERT INTO legacy_records VALUES(?,?,?,?,?)");
+      for(const record of records)insert.run(sourceHash,record.albumId,record.assetId,record.status,record.reportedAt);
+      return {imported:records.length,alreadyImported:false};
+    });
   }
   async start(items: PlannedOriginal[], metadata: {selectedAlbums: number; missing: number; resume: boolean}): Promise<string> {
     await this.lock.assertHeld();

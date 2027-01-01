@@ -1,6 +1,6 @@
 # Durable transfer state (P4a/P4b candidate)
 
-This extends the original-transfer contract. The active downloader now uses a private, profile/server/credential/destination-scoped `transfer-journal.sqlite`, rather than updating the transitional `downloads.db` rows. Old databases and media are untouched; unrecognized previous files remain conflicts, not auto-adopted proofs. Explicit opt-in legacy import/backup/restore and read-only history/verify commands require P4c/P4d.
+This extends the original-transfer contract. The active downloader now uses a private, profile/server/credential/destination-scoped `transfer-journal.sqlite`, rather than updating the transitional `downloads.db` rows. Old databases and media are untouched; unrecognized previous files remain conflicts, not auto-adopted proofs. P4c/P4d add explicit read-only history/verify and guarded legacy import, backup and restore.
 
 ## Guarantees in the candidate
 
@@ -16,7 +16,7 @@ This extends the original-transfer contract. The active downloader now uses a pr
 - Different lexical destination aliases have conservative separate state scopes unless identical configuration; lock converges on canonical root. Credential rotations/other profiles do not inherit old proofs. No automatic old DB/media migration. Users should use the same selected scope to reconcile.
 - Portable filesystem API does not defend against an adversarial same-UID process modifying paths exactly between identity check and link/unlink. Non-owned/unrecognized temp files are never glob-deleted. The lock is for cooperative invocations; it is not a security boundary for other apps.
 - No byte-range resume, no historical media deletion, no remote checksum assumption; `local-only` means locally recorded original bytes matched, not that server content remained unchanged.
-- P4c provides read-only status/history/verify visibility as described below. Explicit conflict resolution and exact job-ID resume remain follow-up work. P4d must implement explicit legacy migration and consistent backup/restore, leaving existing media/source unchanged. Legacy state maintenance remains disabled in production CLI.
+- P4c provides read-only status/history/verify visibility as described below. Explicit conflict resolution and exact job-ID resume remain follow-up work. P4d implements explicit history-only legacy import and consistent backup/restore as described below. The old unscoped legacy database flags remain disabled.
 
 
 ## P4c read-only commands
@@ -35,4 +35,29 @@ immich-album-downloader --profile home verify --album <album-uuid> --json
 - `history` lists bounded pages (1–100 records), newest job first; exact job ID lists original item state and relative destination path. No raw response, credentials or remote digest is printed.
 - `verify` re-hashes **all selected recorded local proofs**, optionally restricted to an album UUID. It reports verified-local, historically remote-verified, missing, changed, unsafe and unresolved counts (issue details capped at 100; aggregate counts are complete). Empty/no-proofs, missing/changed/unsafe/unresolved originals exit 5, with a structured result in machine JSON. An exit 0 certifies only the recorded local proof set, not completeness of a remote server or current remote bytes. It never rewrites proofs or republish/downloads files.
 - Read operations use the existing destination coordination file without creation. Active job lock contention returns bounded busy; wait for current job to finish. If destination/coordination metadata is unavailable, fail closed instead of creating it. Clean SQLite journal is opened immutable only under lock because ordinary read-only WAL open may create sidecars; a pending WAL is read via a private stable temporary DB+WAL copy, never original checkpoint or recovery. A hard-killed reader may leave that private temp snapshot; no source files are deleted. Synthetic tests compare source DB/WAL/SHM, file inventory, content hashes and inode identities before/after.
-- The known old scoped `downloads.db` is identified only by regular/private file presence, never treated as proof. No arbitrary CWD legacy data discovery or import. P4d handles explicit verified migration.
+- The known old scoped `downloads.db` is identified only by regular/private file presence, never treated as proof. No arbitrary CWD legacy data discovery or import. P4d handles explicit history-only migration.
+
+
+## P4d explicit state maintenance
+
+All commands use the same scoped profile/credential/output resolution. No remote requests, no implicit migration, no media moves or changes, no key copied and no raw historical checksum trusted. Keep a private, operator-reviewed backup directory outside the application's config/state/cache directories.
+
+```sh
+# Preview first (no destination or state writes). Use a closed, private SQLite source.
+immich-album-downloader --profile home state migrate --from /absolute/path/old-downloads.db
+# Apply only the unchanged reviewed planHash from preview.
+immich-album-downloader --profile home state migrate --from /absolute/path/old-downloads.db --apply --yes --plan-hash <planHash>
+immich-album-downloader --profile home state imports
+immich-album-downloader --profile home state imports <sourceHash> --limit 100
+# Independently verified, consistent backup; never overwrite an existing path.
+immich-album-downloader --profile home state backup --to /absolute/private-backups/journal.sqlite
+# Restore preview checks source schema, exact scope and current state.
+immich-album-downloader --profile home state restore --from /absolute/private-backups/journal.sqlite
+immich-album-downloader --profile home state restore --from /absolute/private-backups/journal.sqlite --apply --yes --plan-hash <planHash> --pre-backup /absolute/private-backups/before-restore.sqlite
+```
+
+- The legacy source must be a canonical absolute, owner-private regular SQLite file, no symlinks/hardlinks, at most 512 MiB, and no WAL/SHM/journal sidecars. Close the old app and use a clean checkpointed backup; this tool never repairs external SQLite state. Recognized old asset-only/composite PK layouts, valid album/asset UUIDs, up to 250,000 records. Import stores original reported status and a valid UTC timestamp (otherwise unknown), not its raw checksum, path, error, credentials or canonical file proof. Exact-source replay is idempotent. Existing historical media stays as-is; explicit reconciliation with actual originals remains a separate step.
+- Schema v2 adds legacy import history (separate from canonical job/intent/proof tables). Local verification never credits imported history as verified, even if the old row reported downloaded. Imported rows are visible in transfer status and paginated state imports.
+- Backup uses native SQLite backup against the existing-lock protected snapshot, including a pending crash WAL when present, then validates scope/schema/integrity and publishes a new private file with exclusive link. No raw DB/WAL independent copy of an active ledger is presented as backup. Output path must have an existing safe parent outside application config/state/cache.
+- Restore only accepts exact profile/server/credential/destination scope. Existing destination must be available. Preview token binds source and current journal hashes; changed state requires another preview. Replacing an existing clean journal always needs a separate verified no-overwrite pre-backup; if pre-backup fails, original remains. Pending target SQLite sidecars are refusal conditions, never deleted. After validated source staging and final identity check, atomic rename replaces only the selected journal; missing journal uses exclusive link. Existing originals are never moved or deleted. All restored local proof is historical until `verify` re-checks actual bytes.
+- State reset, exact job-ID resume and explicit conflict-resolution workflow remain separate; no broad purge or automatic media adoption. Actual power-loss, NAS/network filesystem and Windows behavior still require platform qualification.

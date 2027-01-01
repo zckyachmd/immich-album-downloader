@@ -10,7 +10,7 @@ import { TRANSFER_JOURNAL_APPLICATION_ID } from "./transferState";
 import { cancellationToken, setupSignalHandlers } from "./cancellation";
 import { inspectExisting } from "./transferPaths";
 
-interface ReadContext { db: DatabaseSync; lock: DestinationLock; pendingWal: boolean; legacyLedgerPresent:boolean }
+export interface ReadContext { db: DatabaseSync; lock: DestinationLock; pendingWal: boolean; legacyLedgerPresent:boolean }
 interface Page { limit: number; offset: number }
 const unknown = () => new AppError("Transfer history unavailable; scope or local state could not be safely read", "TRANSFER_STATE");
 async function stat(file: string): Promise<Stats | undefined> {
@@ -36,7 +36,7 @@ async function legacyLedgerPresent():Promise<boolean>{
   assertPrivate(legacy);return true;
 }
 
-async function withReadJournal<T>(outputDir: string, fn: (context: ReadContext) => Promise<T> | T): Promise<T | undefined> {
+export async function withReadJournal<T>(outputDir: string, fn: (context: ReadContext) => Promise<T> | T): Promise<T | undefined> {
   const dir=runtimeStateDirectory(), file=path.join(dir,"transfer-journal.sqlite");
   const directory=await stat(dir);
   if (!directory) return undefined;
@@ -72,7 +72,7 @@ async function withReadJournal<T>(outputDir: string, fn: (context: ReadContext) 
       db=new DatabaseSync(pathToFileURL(file).href+"?immutable=1",{readOnly:true});
     }
     db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=1000");
-    if(db.prepare("PRAGMA application_id").get()?.application_id!==TRANSFER_JOURNAL_APPLICATION_ID || db.prepare("PRAGMA user_version").get()?.user_version!==1)throw unknown();
+    if(db.prepare("PRAGMA application_id").get()?.application_id!==TRANSFER_JOURNAL_APPLICATION_ID || ![1,2].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unknown();
     const scope=db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
     if(scope?.root!==lock.root||scope?.scope_id!==path.basename(dir))throw unknown();
     return await fn({db,lock,pendingWal,legacyLedgerPresent:await legacyLedgerPresent()});
@@ -100,6 +100,7 @@ export async function transferStatus(outputDir: string) {
     const latest=db.prepare("SELECT * FROM jobs ORDER BY started_ms DESC,rowid DESC LIMIT 1").get();
     return {state:"available",connection:"not-checked",pendingWal,legacyLedgerPresent,latestJob:latest?jobFrom(db,latest):null,
       jobs:count(db,"SELECT COUNT(*) n FROM jobs"),unresolvedItems:unresolvedItems(db),
+      importedLegacyRecords:Number(db.prepare("PRAGMA user_version").get()?.user_version)===2?count(db,"SELECT COUNT(*) n FROM legacy_records"):0,
       proofs:{localOnly:count(db,"SELECT COUNT(*) n FROM proofs WHERE verification='local-only'"),remoteVerified:count(db,"SELECT COUNT(*) n FROM proofs WHERE verification='remote-verified'")},
       unresolvedIntents:count(db,"SELECT COUNT(*) n FROM intents WHERE status IN ('opening','opened','prepared','settled')"),
       conflicts:count(db,"SELECT COUNT(*) n FROM intents WHERE status='conflict'"),
@@ -132,14 +133,14 @@ export async function transferHistory(outputDir: string, jobId: string|undefined
 
 export interface VerificationReport {
   state:"checked"|"no-proofs"; total:number; verifiedLocal:number; historicalRemoteVerified:number;
-  missing:number; changed:number; unsafe:number; unresolvedIntents:number; unresolvedItems:number; conflicts:number;
+  missing:number; changed:number; unsafe:number; unresolvedIntents:number; unresolvedItems:number; conflicts:number; importedLegacyRecords:number;
   issues:{albumId:string;assetId:string;path:string;reason:string}[];
   issuesTruncated:boolean; legacyLedgerPresent:boolean; connection:"not-checked";
 }
 export class JournalIntegrityError extends AppError {
   constructor(readonly report: VerificationReport){super("Local verification found absent, changed, unsafe or unresolved originals", "INTEGRITY_ERROR");}
 }
-const newReport = ():VerificationReport => ({state:"no-proofs",total:0,verifiedLocal:0,historicalRemoteVerified:0,missing:0,changed:0,unsafe:0,unresolvedIntents:0,unresolvedItems:0,conflicts:0,issues:[],issuesTruncated:false,legacyLedgerPresent:false,connection:"not-checked"});
+const newReport = ():VerificationReport => ({state:"no-proofs",total:0,verifiedLocal:0,historicalRemoteVerified:0,missing:0,changed:0,unsafe:0,unresolvedIntents:0,unresolvedItems:0,conflicts:0,importedLegacyRecords:0,issues:[],issuesTruncated:false,legacyLedgerPresent:false,connection:"not-checked"});
 
 export async function verifyTransferProofs(outputDir:string, albumId?:string):Promise<VerificationReport>{
   setupSignalHandlers();
@@ -149,6 +150,7 @@ export async function verifyTransferProofs(outputDir:string, albumId?:string):Pr
     const args=albumId?[albumId]:[];
     result.total=count(db,"SELECT COUNT(*) n FROM proofs"+condition,...args);
     result.unresolvedItems=unresolvedItems(db,albumId);
+    result.importedLegacyRecords=db.prepare("PRAGMA user_version").get()?.user_version===2?count(db,"SELECT COUNT(*) n FROM legacy_records"+condition,...args):0;
     result.unresolvedIntents=count(db,"SELECT COUNT(*) n FROM intents WHERE status IN ('opening','opened','prepared','settled')"+(albumId?" AND album_id=?":""),...args);
     result.conflicts=count(db,"SELECT COUNT(*) n FROM intents WHERE status='conflict'"+(albumId?" AND album_id=?":""),...args);
     if(!result.total)return result;

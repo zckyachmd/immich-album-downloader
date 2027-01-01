@@ -51,7 +51,7 @@ Use mounted writable `/downloads` and `/state` directories for downloads and dur
 
 - Only supported reviewed Immich read contracts are used; unknown contracts fail closed.
 - TLS verification cannot be disabled. Private CA users can configure Node's trusted CA bundle.
-- Existing legacy data is never implicitly imported or modified; state migration and independent durable job history are separately gated.
+- Durable job history, local verification, explicit legacy history import and verified journal backup/restore are available in this candidate. Existing legacy data is never implicitly imported or modified. See [durable transfer state](docs/durable-transfer-state.md) for safety boundaries.
 - Credential files are protected by filesystem permissions (not encrypted). Raw keys must not be passed in command-line arguments.
 
 Read [Immich contracts](docs/IMMICH-CONTRACTS.md), [transfer integrity](docs/transfer-integrity.md), [security](SECURITY.md) and the [license](LICENSE.md).
