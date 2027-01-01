@@ -2,6 +2,7 @@ name: CI
 on:
   push:
     branches: [main, develop]
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
   pull_request:
     branches: [main, develop]
 permissions:
@@ -16,8 +17,10 @@ jobs:
         node: [24, 26]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -25,5 +28,128 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm pack --dry-run
-  # Publication is intentionally disabled. A separate explicitly approved,
-  # protected release workflow must be introduced after certification.
+
+  container-test:
+    needs: verify
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        platform: [linux/amd64, linux/arm64]
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        if: matrix.platform == 'linux/arm64'
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          version: v0.29.1
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          provenance: false
+          tags: local/immich-album-downloader:ci
+      - name: Verify image runtime, private inputs and persisted profile
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          image=local/immich-album-downloader:ci
+          expected=$(jq -r '.version' package.json)
+          test "$(docker run --rm --platform "$PLATFORM" --network none "$image" --version)" = "$expected"
+          test "$(docker run --rm --platform "$PLATFORM" --network none --entrypoint id "$image" -u)" = 1000
+          docker run --rm --platform "$PLATFORM" --network none --entrypoint sh "$image" -ec '
+            test "$(node --version)" = v26.15.1
+            test ! -e /app/.env && test ! -e /app/.env.example
+            test ! -e /app/src && test ! -e /app/test && test ! -e /app/docs && test ! -e /app/data
+            test -w /state && test -w /downloads && test ! -w /app/dist/main.js
+          '
+          docker run --rm --platform "$PLATFORM" --network none "$image" --help > /dev/null
+          state="iad-ci-state-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          media="iad-ci-media-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker volume rm "$state" "$media" >/dev/null 2>&1 || true' EXIT
+          docker volume create "$state" >/dev/null
+          docker volume create "$media" >/dev/null
+          args=(--rm --platform "$PLATFORM" --network none --read-only --tmpfs "/tmp:rw,nosuid,noexec" --mount "type=volume,source=$state,target=/state" --mount "type=volume,source=$media,target=/downloads")
+          docker run "${args[@]}" "$image" profile add container-smoke --base-url https://example.invalid --output /downloads --json | jq -e '.status == "success" and .data.credentialStored == false'
+          docker run "${args[@]}" "$image" profile list --json | jq -e '.status == "success" and (.data | length == 1) and .data[0].name == "container-smoke" and .data[0].output == "/downloads" and .data[0].credentialStored == false'
+
+  container-publish:
+    needs: [verify, container-test]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Validate ref and compute exact image tags
+        id: image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          commit=$(git rev-parse HEAD)
+          version=$(jq -r '.version' package.json)
+          if [[ "$GITHUB_REF" == 'refs/heads/main' ]]; then
+            channel=main
+          else
+            [[ "$GITHUB_REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Only canonical stable vX.Y.Z tags are published.'; exit 1; }
+            channel=${GITHUB_REF#refs/tags/}
+            [[ "$channel" == "v$version" ]] || { echo 'Git tag must match package.json version.'; exit 1; }
+          fi
+          {
+            echo 'tags<<IMAGE_TAGS'
+            echo "$image:sha-$commit"
+            echo "$image:$channel"
+            echo 'IMAGE_TAGS'
+            echo "commit=$commit"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+          platforms: arm64
+          cache-image: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          version: v0.29.1
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish verified platform image
+        id: publish
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=min
+          tags: ${{ steps.image.outputs.tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.image.outputs.commit }}
+            org.opencontainers.image.version=${{ steps.image.outputs.version }}
+      - name: Record published manifest digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "Container manifest digest: $DIGEST" >> "$GITHUB_STEP_SUMMARY"
