@@ -61,7 +61,9 @@ See every command and option: `npx --yes immich-album-downloader@2.0.0 --help`, 
 
 ## Preview
 
-[Watch the English CLI preview (MP4)](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
+https://github.com/user-attachments/assets/e8ee70ef-6f85-4aa1-860f-be0ca74ee620
+
+[Open the MP4 file separately](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
 
 The 2-minute 18-second silent English walkthrough shows selected output from the actual published npm 2.0.0 CLI, executed against an isolated synthetic fixture. It covers the verified interactive setup wizard, scripted connection options, command help, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. No real hostnames, keys, private paths or media are shown.
 
