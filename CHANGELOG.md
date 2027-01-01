@@ -14,7 +14,7 @@ This is the Node.js rewrite after the existing `v1.0.14` tag. Package metadata i
 - Original media streaming with exclusive no-overwrite publication, local SHA-256 proof and deterministic collision-safe paths.
 - Scope-bound SQLite journal, cross-process destination coordination, crash reconciliation, transfer history and read-only local verification.
 - Exact job-ID resume, guarded conflict acknowledgment, explicit history-only legacy import, verified backup/restore and backup-protected state reset.
-- Node 24/26 synthetic integration and source characterization tests; bounded actual official v4.0.1 local-server workflow evidence.
+- Node 24/26 synthetic integration and source characterization tests; bounded official v4.0.1 local-server workflow evidence; a separate real-server validation completed 84 originals (616,099,645 bytes), including cancellation, exact resume, timeout recovery and repeat/local verification.
 - Updated setup, security, integrity and troubleshooting guides, with a silent, synthetic CLI walkthrough video.
 
 ### Changed

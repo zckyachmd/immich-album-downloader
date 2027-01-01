@@ -1,6 +1,6 @@
 # Immich API contracts — exact reviewed versions
 
-This private candidate includes exact-tag fixture-tested read-only transport and a bounded official isolated v4.0.1 local-server lab. See [README](../README.md) for the evidence matrix. This is not full release certification. The primary contract targets are exact Immich versions **2.0.0, 3.0.0, 3.2.0, 3.4.1, 4.0.0, 4.0.1**. **1.143.0** is a narrowly scoped late-v1 legacy fixture target only. Earlier v1 (including the singular endpoint family), unreviewed intervening patches such as 2.7.0, unknown future versions and prereleases are deliberately unsupported; they fail before authenticated album reads. No version range or external-server compatibility is implied.
+This private candidate includes exact-tag fixture-tested read-only transport plus a bounded official isolated v4.0.1 local-server lab and a separate real-server v4.0.1 workflow. See [README](../README.md) for the evidence matrix. This is not full release certification. The primary contract targets are exact Immich versions **2.0.0, 3.0.0, 3.2.0, 3.4.1, 4.0.0, 4.0.1**. **1.143.0** is a narrowly scoped late-v1 legacy fixture target only. Earlier v1 (including the singular endpoint family), unreviewed intervening patches such as 2.7.0, unknown future versions and prereleases are deliberately unsupported; they fail before authenticated album reads. No version range or external-server compatibility is implied.
 
 ## Evidence and traversal
 

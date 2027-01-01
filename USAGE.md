@@ -114,6 +114,8 @@ Add `--json --non-interactive` for machines. Successful command result is one st
 | 6 | Connection failed; check URL, trusted CA, network and timeouts |
 | 130 | Cancelled; inspect journal and resume |
 
+**Large originals/timeouts:** inspect the partial job and increase the per-attempt timeout explicitly if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=180000 node dist/main.js --profile home resume JOB_UUID`). This setting remains bounded; a retry starts from byte zero.
+
 **Destination busy:** wait for the existing job; do not delete the coordination file or override a lock. **State scope mismatch:** return to the original profile/key/output or use a separate destination. **Pending sidecar:** use a closed, independently checkpointed legacy DB for import; never delete SQLite journal files to force restore. **Plan changed:** preview again. **Unsupported filesystem:** choose a reliable local destination. **Unknown version or malformed upstream:** stop; do not bypass compatibility validation. **Blank album label:** use stable ID; valid empty label is allowed on reviewed tags.
 
 Global `--verbose` diagnostics remain redacted but may include contextual paths; avoid publishing raw logs. See [Security](SECURITY.md).
