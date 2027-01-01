@@ -4,6 +4,7 @@ import { promptForConfig } from "../cli/prompts";
 import { ConfigurationError } from "./errors";
 import { isInteractive } from "./helpers";
 import type { CliArgs } from "./types";
+import { DEFAULT_ORIGINAL_TIMEOUT_MS } from "./timeouts";
 
 export type AppConfig = {
   apiKey: string;
@@ -22,7 +23,7 @@ const defaults = {
   sslVerify: true,
   concurrency: 5,
   maxRetries: 3,
-  downloadTimeout: 30000,
+  downloadTimeout: DEFAULT_ORIGINAL_TIMEOUT_MS,
 };
 
 const optionalFromEnv = (env: NodeJS.ProcessEnv) => ({

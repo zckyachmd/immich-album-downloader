@@ -2,6 +2,7 @@ import type { AppConfig } from "./config";
 import { cancellationToken } from "./cancellation";
 import { resolveImmichClient } from "../immich/client";
 import { transferOriginal, type TransferOptions, type TransferReceipt } from "./atomicTransfer";
+import { BODY_IDLE_TIMEOUT_MS } from "./timeouts";
 
 type AssetTransferOptions = Omit<TransferOptions, "timeoutMs" | "maxRetries">;
 
@@ -27,6 +28,7 @@ export async function transferAsset(
       {
         ...options,
         timeoutMs: config.downloadTimeout,
+        idleTimeoutMs: options.idleTimeoutMs ?? Math.min(BODY_IDLE_TIMEOUT_MS, config.downloadTimeout),
         maxRetries: retries,
         signal: controller.signal,
       }

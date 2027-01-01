@@ -4,6 +4,8 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { resolveConfig, validateConfig } from "../../src/lib/config";
+import { resolveRuntimeConfig } from "../../src/config/runtime";
+import { BODY_IDLE_TIMEOUT_MS, HEADER_TIMEOUT_MS, requestTimeoutMs } from "../../src/lib/timeouts";
 
 const env = {
   IMMICH_API_KEY: "fake-api-key-for-tests",
@@ -42,9 +44,43 @@ describe("config", () => {
       sslVerify: true,
       concurrency: 5,
       maxRetries: 3,
-      downloadTimeout: 30000,
+      downloadTimeout: 180000,
       defaultOutput: "./downloads",
     });
+  });
+
+  test("original timeout defaults and bounded explicit overrides match runtime and legacy configuration", async () => {
+    const keyDir = tempDir();
+    const keyFile = path.join(keyDir, "key");
+    fs.writeFileSync(keyFile, "fake-timeout-key-for-test\n", { mode: 0o600 });
+    const names = ["IMMICH_API_KEY", "IMMICH_API_KEY_FILE", "IMMICH_BASE_URL", "IMMICH_DOWNLOAD_TIMEOUT", "IMMICH_SSL_VERIFY", "IMMICH_STATE_DIR"];
+    const before = Object.fromEntries(names.map(name => [name, process.env[name]]));
+    try {
+      for (const name of names) delete process.env[name];
+      process.env.IMMICH_STATE_DIR = path.join(keyDir, "state");
+      const opts = { ephemeral: true, baseUrl: "https://example.test", apiKeyFile: keyFile, output: path.join(keyDir, "media") };
+      const input = { apiKey: "fake-timeout-key-for-test", baseUrl: opts.baseUrl };
+      assert.equal((await resolveRuntimeConfig(opts)).downloadTimeout, 180000);
+      assert.equal(validateConfig(input).downloadTimeout, 180000);
+      for (const timeout of [5000, 600000]) {
+        process.env.IMMICH_DOWNLOAD_TIMEOUT = String(timeout);
+        assert.equal((await resolveRuntimeConfig(opts)).downloadTimeout, timeout);
+        assert.equal(validateConfig({ ...input, downloadTimeout: timeout }).downloadTimeout, timeout);
+      }
+      process.env.IMMICH_DOWNLOAD_TIMEOUT = "600001";
+      await assert.rejects(resolveRuntimeConfig(opts), /Invalid numeric download preference/);
+      assert.throws(() => validateConfig({ ...input, downloadTimeout: 600001 }));
+      assert.equal(requestTimeoutMs("original", 180000), 180000);
+      assert.equal(requestTimeoutMs("metadata", 180000), 30000);
+      assert.equal(requestTimeoutMs("metadata", 5000), 5000);
+      assert.equal(HEADER_TIMEOUT_MS, 10000);
+      assert.equal(BODY_IDLE_TIMEOUT_MS, 15000);
+    } finally {
+      for (const name of names) {
+        if (before[name] === undefined) delete process.env[name];
+        else process.env[name] = before[name];
+      }
+    }
   });
 
   test("argv overrides env", async () => {

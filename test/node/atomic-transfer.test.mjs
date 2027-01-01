@@ -88,6 +88,19 @@ test("stalled body aborts before deadline and removes owned temp", async t => {
   await assertEmpty(root);
 });
 
+test("progressing body can complete beyond a shorter deadline while bounded by a larger one", async t=>{
+  const root=await directory(t);
+  const open=await fixture(t,(_req,res)=>{
+    res.writeHead(200,{"content-length":4});res.flushHeaders();
+    let n=0;const timer=setInterval(()=>{res.write("x");if(++n===4){clearInterval(timer);res.end();}},45);
+    res.on("close",()=>clearInterval(timer));
+  });
+  const start=Date.now();
+  const receipt=await transferOriginal(open,path.join(root,"progress.bin"),{...opts,timeoutMs:1000,idleTimeoutMs:300});
+  assert.ok(Date.now()-start>=120);assert.equal(receipt.bytes,4);
+  assert.equal(await readFile(path.join(root,"progress.bin"),"utf8"),"xxxx");
+});
+
 test("active slow body still obeys overall transfer deadline", async t=>{
   const root=await directory(t);
   const open=await fixture(t,(_req,res)=>{

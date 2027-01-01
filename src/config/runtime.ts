@@ -2,6 +2,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { ConfigurationError } from "../lib/errors";
 import type { AppConfig } from "../lib/config";
+import { DEFAULT_ORIGINAL_TIMEOUT_MS } from "../lib/timeouts";
 import { ProfileStore, normalizeBaseUrl } from "./profiles";
 import { resolveCredential, type CredentialOptions } from "./credentials";
 import { resolveAppPaths, resolveOutputPath } from "./paths";
@@ -74,7 +75,7 @@ export async function resolveRuntimeConfig(options: RuntimeOptions, store = new 
     sslVerify: true,
     concurrency: integer(options.concurrency ?? process.env.IMMICH_CONCURRENCY, 5, 1, 50),
     maxRetries: integer(options.maxRetries ?? process.env.IMMICH_MAX_RETRIES, 3, 0, 10),
-    downloadTimeout: integer(process.env.IMMICH_DOWNLOAD_TIMEOUT, 30000, 5000, 600000),
+    downloadTimeout: integer(process.env.IMMICH_DOWNLOAD_TIMEOUT, DEFAULT_ORIGINAL_TIMEOUT_MS, 5000, 600000),
     saveConfig: false,
   };
   configureStateScope(config, selected?.id ?? "ephemeral");

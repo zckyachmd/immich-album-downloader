@@ -3,6 +3,7 @@ import { APIError, AppError, CancellationError, ConfigurationError, ContractErro
 import { getFetchOptions } from "../lib/fetchConfig";
 import { cancellationToken } from "../lib/cancellation";
 import { rateLimiter } from "../lib/rateLimiter";
+import { BODY_IDLE_TIMEOUT_MS, HEADER_TIMEOUT_MS, requestTimeoutMs } from "../lib/timeouts";
 
 const MAX_JSON_BYTES = 32 * 1024 * 1024;
 const RETRYABLE = new Set([429, 502, 503, 504]);
@@ -96,7 +97,7 @@ export class ImmichTransport {
     if (kind !== "version") headers["x-api-key"] = this.config.apiKey;
     if (kind === "search") headers["Content-Type"] = "application/json";
     if (kind === "original") headers["Accept-Encoding"] = "identity";
-    const timeoutMs = this.config.downloadTimeout;
+    const timeoutMs = requestTimeoutMs(kind === "original" ? "original" : "metadata", this.config.downloadTimeout);
     const retryBudget = kind === "original" ? 0 : this.config.maxRetries;
     for (let attempt = 0; attempt <= retryBudget; attempt++) {
       cancelled(signal);
@@ -107,7 +108,7 @@ export class ImmichTransport {
       const abort = () => controller.abort();
       const timeout = () => { timedOut = true; abort(); };
       const totalTimer = setTimeout(timeout, timeoutMs);
-      const headerTimer = setTimeout(timeout, Math.min(timeoutMs, 10_000));
+      const headerTimer = setTimeout(timeout, Math.min(timeoutMs, HEADER_TIMEOUT_MS));
       const unsubscribe = cancellationToken.onCancel(abort);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted || cancellationToken.isCancelled()) abort();
@@ -144,7 +145,7 @@ export class ImmichTransport {
         throw new APIError(`Immich ${labels[kind]} returned HTTP ${status}.`, status, labels[kind], after.milliseconds, after.invalid);
       }
       const readWithIdle = async (reader: ReadableStreamDefaultReader<Uint8Array>): ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]> => {
-        const idle = setTimeout(timeout, Math.min(15_000, timeoutMs));
+        const idle = setTimeout(timeout, Math.min(BODY_IDLE_TIMEOUT_MS, timeoutMs));
         try {
           // A fetch implementation may not reject a stalled body immediately on abort.
           return await new Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>>((resolve, reject) => {
