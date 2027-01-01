@@ -1,10 +1,16 @@
 # Changelog
 
-This file records user-visible changes from the current rewrite onward. A reviewed release candidate may have a version heading; assign the publication date only after the registry confirms publication. Maintainers should update it for each user-visible change and open a new Unreleased section after release.
+This file records user-visible changes from the current rewrite onward. Maintainers should update this file for each user-visible change and assign a release date only after verified publication.
 
-## 2.0.0 (release candidate until publication)
+## Unreleased
 
-This is the breaking Node.js rewrite after the existing `v1.0.14` tag. The release date will be assigned only after verified registry publication.
+### Documentation
+
+- Replaced the repository preview with an English walkthrough of the published npm 2.0.0 package; no runtime or package change.
+
+## 2.0.0 — 2027-01-01
+
+This is the breaking Node.js rewrite after `v1.0.14`. Published on npm on January 1, 2027 (06:59 UTC).
 
 ### Added
 

@@ -4,7 +4,7 @@
 
 Read-only album-original downloads with named server profiles, explicit credentials, no-overwrite local writes, and a durable SQLite transfer journal.
 
-> **Version 2.0.0 documentation.** This is a breaking Node.js rewrite of the 1.x CLI. The npm commands below target version 2.0.0 explicitly; if that version has not yet appeared in the registry, use the development instructions. Older 1.x packages do not provide these commands.
+> **[Version 2.0.0 is available on npm](https://www.npmjs.com/package/immich-album-downloader/v/2.0.0).** This is a breaking rewrite of the 1.x CLI. All examples pin the published version; older 1.x packages do not provide these commands.
 
 ## Quick Start
 
@@ -61,9 +61,9 @@ See every command and option: `npx --yes immich-album-downloader@2.0.0 --help`, 
 
 ## Preview
 
-[Watch the current synthetic CLI preview (MP4)](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
+[Watch the English CLI preview (MP4)](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
 
-The current silent preview demonstrates actual CLI output from a synthetic fixture. The English npm-version walkthrough will replace it after the release command is verified. No real hostnames, keys, private paths or media are shown.
+The 2-minute 18-second silent English walkthrough shows selected output from the actual published npm 2.0.0 CLI, executed against an isolated synthetic fixture. It covers the verified interactive setup wizard, scripted connection options, command help, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. No real hostnames, keys, private paths or media are shown.
 
 ## Compatibility and evidence
 
@@ -83,20 +83,20 @@ Latest source QA at commit `6caeb18d`: **185 tests passed on each Node 24/26** (
 
 ## Docker
 
-The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. When the GHCR workflow has successfully built and published an eligible image, it provides a main image and commit-SHA tag; use a verified version or SHA for reproducible runs. If the image is not available or accessible, build locally using the Development section.
+The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The verified multi-architecture GHCR image is available at `ghcr.io/zckyachmd/immich-album-downloader:v2.0.0`. Pin this tag for reproducible runs; the workflow also provides main and commit-SHA images. For a local build, use the Development section.
 
 ```sh
 docker run --rm -it \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:main setup
+  ghcr.io/zckyachmd/immich-album-downloader:v2.0.0 setup
 
 docker run --rm \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:main \
+  ghcr.io/zckyachmd/immich-album-downloader:v2.0.0 \
   --profile home download --all --dry-run --non-interactive
 ```
 
-Reuse both named volumes so configuration and durable proofs survive container replacement. Keep them private; use a protected key input instead of embedding an API key in arguments or image layers. Inspect the dry-run before the real transfer. A versioned image is only available after a corresponding verified version publication; no assumption of a `latest` tag.
+Reuse both named volumes so configuration and durable proofs survive container replacement. Keep them private; use a protected key input instead of embedding an API key in arguments or image layers. Inspect the dry-run before the real transfer. No assumption of a `latest` tag.
 
 ## Development
 

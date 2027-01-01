@@ -1,10 +1,10 @@
 # Usage guide
 
-This guide targets the **2.0.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; tested runtimes are Node 24 and 26. The exact npm version must be available before registry-based npx will work. For source development, see [README](README.md).
+This guide targets the **2.0.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; tested runtimes are Node 24 and 26. Version 2.0.0 is published on npm; pin it to use the reviewed CLI. For source development, see [README](README.md).
 
 ## 1. Choose a connection
 
-Once npm version 2.0.0 is available, use it directly without a global installation:
+Run the published npm version directly without a global installation:
 
 ```sh
 npx --yes immich-album-downloader@2.0.0 --help

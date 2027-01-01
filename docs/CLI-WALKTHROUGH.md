@@ -1,15 +1,24 @@
 # CLI preview — synthetic walkthrough
 
-The illustrated video uses selected output fields from actual built CLI execution with a loopback fixture, not a recording of a real user's terminal or NAS. The fixture models the reviewed v4.0.1 response contract. Credentials, host URL, absolute paths and environment identifiers are omitted; all album and asset data are synthetic. Placeholders shown in commands stand for the configured local target.
+[Play or download the English MP4](media/Immich-Album-Downloader-CLI-Preview.mp4) (2:18, silent). This illustrated video uses selected output fields from actual execution of the public npm package `immich-album-downloader@2.0.0` via `npx --yes`, from a fresh isolated cache and profile. It is not a recording of a real user's terminal or NAS. The synthetic loopback fixture models the reviewed v4.0.1 response contract. Credentials, host URL, absolute paths and environment identifiers are omitted; all albums and assets are synthetic. Placeholders in commands stand for private values supplied locally. Automation executed with `--json --non-interactive`; use plain `setup` in an interactive terminal.
 
 | Step | Observed result |
 |---|---|
-| Profile add, login via stdin, doctor | Credential saved after validation; connection validated |
-| albums | Studio sample, 2 synthetic assets |
-| download --all --dry-run | Planned 2, downloaded 0; no destination created |
-| download --all (one fixture original deliberately returns 503) | Exit 5 / IMMICH_INCOMPLETE; downloaded 1, failed 1, job ID recorded |
-| resume <job-id> after fixture recovers | Completed the single unresolved item |
-| download --all | 0 downloaded, 2 skipped, 2 local-verified |
-| history; verify | 3 jobs; 2 local proofs checked, zero missing/changed/conflicts, no network calls |
+| Version and help | Published version 2.0.0; seven actual help invocations |
+| Interactive setup wizard | Created a profile after server/read validation; saving the key defaults to off |
+| Profile add, login via stdin, doctor | Credential saved after validation; connection validated; public version discovery |
+| Album search | Studio sample, two synthetic assets |
+| Name-filter and album-ID dry run | Planned two, downloaded zero; no destination created |
+| Album download (one fixture original deliberately returns 503) | Exit 5 / IMMICH_INCOMPLETE; downloaded one, failed one, job ID recorded |
+| Resume the exact job after recovery | Completed the one unresolved item |
+| Repeat the selection | Zero downloaded, two skipped, two locally verified |
+| Status, history, verify | Three jobs, two local proofs, zero missing/changed/conflicts; no network calls |
+| State backup and restore preview | Independently verified backup, same scope, no media change |
+| Guarded state reset | Retained archive and independent backup; existing originals no longer have proof until restored |
+| Guarded restore and verify | Same-scope backup restored, two originals locally verified again |
+| Explicit legacy history import | One historical record imported as unverified; two local proofs remain unchanged |
+| Logout and reset config | Saved credential removed, profiles cleared; both originals byte-identical |
 
-These observations are from the private Node candidate source at commit 2309640. They do not claim every command works on every Immich server or filesystem. The separately tested official v4.0.1 local-server lab is documented in [README](../README.md); no private-server details belong here.
+The interactive setup wizard was independently executed through a correctly sized synthetic terminal, with no key stored by default. The scripted profile/login flow is also verified. See [usage](../USAGE.md) and [every command](COMMANDS.md) for complete examples. The permission scene is based on [upstream exact-tag evidence](IMMICH-CONTRACTS.md#api-key-permissions), not a simulated Immich account screen.
+
+These observations establish a bounded synthetic workflow, not every server or filesystem. The separately tested official v4.0.1 local-server lab is documented in [README](../README.md). No private-server details are included.
