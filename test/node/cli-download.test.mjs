@@ -12,9 +12,14 @@ const ALBUM = "11111111-1111-4111-8111-111111111111";
 const KEY = "synthetic-integration-key";
 const tags = ["v1.143.0", "v2.0.0", "v3.0.0", "v3.2.0", "v3.4.1", "v4.0.0", "v4.0.1"];
 
-async function fixture(t, tag, { failSecond = false, malformed = false, unsupported = false } = {}) {
+async function fixture(t, tag, { failSecond = false, malformed = false, unsupported = false, albumVariant } = {}) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "immich-cli-integration-"));
   const contract = JSON.parse(fs.readFileSync(new URL("../contract/fixtures/immich/" + tag + "/responses.json", import.meta.url), "utf8"));
+  if (albumVariant === "blank-other") contract.listing.push({ ...contract.listing[0], id: "22222222-2222-4222-8222-222222222222", albumName: "", assetCount: 0 });
+  if (albumVariant === "blank-selected") { contract.listing[0].albumName = ""; contract.detail.albumName = ""; }
+  if (albumVariant === "control-name") contract.listing[0].albumName = "broken\u0000name";
+  if (albumVariant === "wrong-name-type") contract.listing[0].albumName = null;
+  if (albumVariant === "duplicate-id") contract.listing.push({ ...contract.listing[0], albumName: "" });
   const requests = [];
   let denySecond = failSecond;
   const server = createServer((req, res) => {
@@ -116,4 +121,25 @@ test("unknown version, malformed enumeration, denied key and conflicting selecti
   const denied = await fixture(t, "v2.0.0");
   assert.equal((await denied.invoke(["albums"], { IMMICH_API_KEY: "invalid-synthetic-key" })).code, 3);
   assert.equal((await denied.invoke(["download", "--all", "--album", ALBUM, "--dry-run"])).code, 2);
+});
+
+// v4.0.1 uses z.string(), without a minimum length, for AlbumResponseSchema.albumName.
+test("valid empty album labels preserve identity; unrelated blank label cannot block selected album", async t => {
+  const f = await fixture(t, "v4.0.1", { albumVariant: "blank-other" });
+  const listing = await f.invoke(["albums"]);
+  assert.equal(listing.code, 0); assert.equal(listing.data.data.length, 2);
+  assert.equal(listing.data.data.find(a => a.id === "22222222-2222-4222-8222-222222222222").name, "");
+  const dry = await f.invoke(["download", "--album", ALBUM, "--dry-run"]);
+  assert.equal(dry.code, 0); assert.equal(dry.data.data.planned, 2); assert.equal(fs.existsSync(f.output), false);
+  const selected = await fixture(t, "v4.0.1", { albumVariant: "blank-selected" });
+  const download = await selected.invoke(["download", "--album", ALBUM]);
+  assert.equal(download.code, 0); assert.equal(download.data.data.downloaded, 2);
+  assert.ok(fs.existsSync(path.join(selected.output, "unnamed--" + ALBUM)));
+});
+test("empty labels do not weaken control-character, type or duplicate-ID rejection", async t => {
+  for (const variant of ["control-name", "wrong-name-type", "duplicate-id"]) {
+    const f = await fixture(t, "v4.0.1", { albumVariant: variant });
+    const listing = await f.invoke(["albums"]);
+    assert.equal(listing.code, 5); assert.equal(listing.data.reasonCode, "IMMICH_CONTRACT_ERROR");
+  }
 });

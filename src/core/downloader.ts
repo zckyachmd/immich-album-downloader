@@ -124,7 +124,7 @@ const selectTargets = async (options: CliArgs, albums: ImmichAlbum[]): Promise<I
       name: "selectedAlbums",
       message: "🎯 Select album(s) to backup:",
       choices: albums.map((album) => ({
-        name: `${album.albumName} (${album.assetCount} items)`,
+        name: `${album.albumName || "Untitled album"} (${album.assetCount} items)`,
         value: album,
       })),
       validate: (value) => (value.length > 0 ? true : "Please select at least one album"),
@@ -212,7 +212,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     log(
       `\n💾 [${i + 1}/${targets.length}] ${
         options["dry-run"] ? "[DRY RUN] Simulating download for" : "Downloading"
-      } ${album.albumName}${options["resume-failed"] ? " (Resume)" : ""}`
+      } ${album.albumName || "Untitled album"}${options["resume-failed"] ? " (Resume)" : ""}`
     );
 
     if (options["dry-run"]) {
@@ -258,7 +258,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
       if (summary.failed > 0) throw failIncomplete("Selected album transfer did not complete.");
     } catch (err) {
       if (err instanceof CancellationError || cancellationToken.isCancelled()) {
-        logWarn(`\n⚠️  Download cancelled during album "${album.albumName}".`);
+        logWarn(`\n⚠️  Download cancelled during album "${album.albumName || "Untitled album"}".`);
         break;
       }
       if (err instanceof IncompleteEnumerationError) throw err;

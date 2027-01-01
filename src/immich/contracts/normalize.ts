@@ -36,7 +36,9 @@ function optionalTimestamp(value: unknown): string | undefined {
 export function album(value: unknown): NormalizedAlbum {
   const a = record(value, "album");
   const updatedAt = optionalTimestamp(a.updatedAt);
-  return { id: id(a.id, "album ID"), albumName: boundedText(a.albumName, "album name"), assetCount: count(a.assetCount, "album asset"), ...(updatedAt ? { updatedAt } : {}) };
+  // Immich AlbumResponseSchema permits an empty display name. Identity remains the UUID.
+  const albumName = a.albumName === "" ? "" : boundedText(a.albumName, "album name");
+  return { id: id(a.id, "album ID"), albumName, assetCount: count(a.assetCount, "album asset"), ...(updatedAt ? { updatedAt } : {}) };
 }
 export function asset(value: unknown): NormalizedAsset {
   const a = record(value, "asset");
