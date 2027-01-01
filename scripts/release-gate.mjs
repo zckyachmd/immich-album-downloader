@@ -15,6 +15,7 @@ const packageFiles = [
   "dist/index.js",
   "dist/main.js",
   "docs/CLI-WALKTHROUGH.md",
+  "docs/COMMANDS.md",
   "docs/IMMICH-CONTRACTS.md",
   "docs/durable-transfer-state.md",
   "docs/transfer-integrity.md",

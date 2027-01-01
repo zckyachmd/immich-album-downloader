@@ -6,7 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for asking a question! We're here to help. Please provide as much detail as possible.
+        Ask a question and provide enough context to help us answer.
+        Public issue: never include API keys, passwords, tokens, private server URLs, personal media, or entire configuration files.
 
   - type: textarea
     id: question
@@ -35,7 +36,8 @@ body:
       label: Environment
       description: How are you running the tool?
       options:
-        - Local installation (Node.js)
+        - npm / npx (Node.js 24+)
+        - Local source build (Node.js 24+)
         - Docker
         - Docker Compose
         - Other
@@ -46,31 +48,38 @@ body:
     id: version
     attributes:
       label: Version
-      description: What version of Immich Album Downloader are you using?
-      placeholder: e.g., 1.0.2
+      description: Exact CLI version from --version, or the Docker image tag and digest.
+      placeholder: e.g., 2.0.0 or 1.0.14
+    validations:
+      required: false
+
+  - type: input
+    id: immich-version
+    attributes:
+      label: Immich Server Version
+      description: Exact server version when the question relates to server compatibility.
+      placeholder: e.g., 4.0.1
     validations:
       required: false
 
   - type: textarea
     id: config
     attributes:
-      label: Configuration (if relevant)
-      description: |
-        Share relevant parts of your configuration (remove sensitive information like API keys).
+      label: Relevant settings (if applicable)
+      description: Describe only non-sensitive settings. Do not paste environment files, credential files, or commands containing secrets.
       placeholder: |
-        ```env
-        # Relevant config here
-        ```
+        Selection: all albums or a specific album
+        State: new or existing journal
       render: shell
 
   - type: textarea
     id: logs
     attributes:
       label: Logs/Output (if relevant)
-      description: If applicable, share relevant logs or output
+      description: If applicable, share only redacted logs or output.
       placeholder: |
         ```
-        Paste logs or output here
+        Paste relevant redacted output here
         ```
       render: shell
 
@@ -79,7 +88,7 @@ body:
     attributes:
       label: Checklist
       options:
-        - label: I have searched existing issues and discussions
+        - label: I have searched existing issues
           required: true
         - label: I have checked the documentation (README.md, USAGE.md)
           required: true

@@ -6,7 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for suggesting a new feature! Please fill out the form below to help us understand your request.
+        Describe the feature and the problem it would solve.
+        Public issue: never include API keys, passwords, tokens, private server URLs, personal media, or entire configuration files.
 
   - type: textarea
     id: problem
@@ -67,11 +68,11 @@ body:
     id: additional
     attributes:
       label: Additional Context
-      description: Add any other context, mockups, or examples about the feature request here.
+      description: Add relevant redacted context, mockups, or synthetic examples.
       placeholder: |
         - Screenshots or mockups
         - Examples from other tools
-        - Related issues or discussions
+        - Related issues
     validations:
       required: false
 

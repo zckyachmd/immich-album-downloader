@@ -6,7 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug! Please fill out the form below to help us understand and fix the issue.
+        Describe the issue so we can reproduce it safely.
+        Public issue: never include API keys, passwords, tokens, private server URLs, personal media, or entire configuration files.
 
   - type: textarea
     id: description
@@ -21,7 +22,7 @@ body:
     id: steps
     attributes:
       label: Steps to Reproduce
-      description: Steps to reproduce the behavior
+      description: Steps to reproduce the behavior, using redacted commands and synthetic examples
       placeholder: |
         1. Go to '...'
         2. Run command '...'
@@ -51,10 +52,10 @@ body:
     id: logs
     attributes:
       label: Logs/Error Messages
-      description: If applicable, add error messages or logs here
+      description: Share only relevant, redacted error messages or logs.
       placeholder: |
         ```
-        Paste error messages or logs here
+        Paste the relevant redacted output, including exit code and counts if available.
         ```
       render: shell
 
@@ -64,7 +65,8 @@ body:
       label: Environment
       description: Select your environment
       options:
-        - Local installation (Node.js)
+        - npm / npx (Node.js 24+)
+        - Local source build (Node.js 24+)
         - Docker
         - Docker Compose
         - Other
@@ -75,8 +77,8 @@ body:
     id: node-version
     attributes:
       label: Node.js Version
-      description: If using local installation, what version of Node.js?
-      placeholder: e.g., 20.10.0
+      description: Exact Node.js version for npm, npx, or local builds (omit if unknown).
+      placeholder: e.g., 24.13.0
     validations:
       required: false
 
@@ -93,31 +95,37 @@ body:
     id: version
     attributes:
       label: Immich Album Downloader Version
-      description: What version of the tool are you using?
-      placeholder: e.g., 1.0.2
+      description: Exact CLI version from --version, or the Docker image tag and digest.
+      placeholder: e.g., 2.0.0 or 1.0.14
     validations:
-      required: false
+      required: true
+
+  - type: input
+    id: immich-version
+    attributes:
+      label: Immich Server Version
+      description: Exact server version, not the CLI version. Use unknown or not applicable when necessary.
+      placeholder: e.g., 4.0.1
+    validations:
+      required: true
 
   - type: textarea
     id: config
     attributes:
-      label: Configuration
-      description: |
-        Share relevant parts of your configuration (remove sensitive information like API keys).
-        You can use `.env` file contents or CLI arguments.
+      label: Relevant settings
+      description: Describe only relevant non-sensitive settings. Do not paste environment files, credential files, or complete commands containing secrets.
       placeholder: |
-        ```env
-        IMMICH_BASE_URL=...
-        IMMICH_API_KEY=...
-        # Other relevant config
-        ```
+        Selection: all albums or a specific album
+        Concurrency: 5
+        State: new or existing journal
+        Local output: already present or empty
       render: shell
 
   - type: textarea
     id: additional
     attributes:
       label: Additional Context
-      description: Add any other context, screenshots, or information about the problem here.
+      description: Add relevant redacted context, screenshots, or synthetic examples.
       placeholder: Any additional information that might be helpful...
 
   - type: checkboxes
@@ -129,5 +137,5 @@ body:
           required: true
         - label: I have checked the documentation (README.md, USAGE.md) for solutions
           required: true
-        - label: I have included all relevant information (logs, config, environment)
+        - label: I have removed private data and included the relevant environment and redacted evidence
           required: true

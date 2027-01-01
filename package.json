@@ -1,7 +1,7 @@
 {
   "name": "immich-album-downloader",
-  "version": "1.0.14",
-  "description": "CLI tool for downloading and backing up Immich albums with resume support, filtering, and Docker support.",
+  "version": "2.0.0",
+  "description": "Fast, safe, and resumable Immich album backups.",
   "license": "MIT",
   "author": "Zacky Achmad",
   "homepage": "https://github.com/zckyachmd/immich-album-downloader#readme",
@@ -43,7 +43,7 @@
     "test:node": "npm run build && node --test test/node/*.test.mjs",
     "test:legacy": "node scripts/test-source.mjs",
     "prepack": "npm run build",
-    "prepublishOnly": "node -e \"console.error('Release gated pending certification'); process.exit(1)\""
+    "prepublishOnly": "node -e \"console.error('Publish the certified tarball only through npm-publish.yml'); process.exit(1)\""
   },
   "dependencies": {
     "chalk": "^5.6.0",
@@ -60,8 +60,12 @@
     "esbuild": "0.28.2",
     "@types/node": "24.19.5"
   },
-  "private": true,
+  "private": false,
   "engines": {
     "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
   }
 }

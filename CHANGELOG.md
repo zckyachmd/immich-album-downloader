@@ -1,10 +1,10 @@
 # Changelog
 
-This file records user-visible changes from the current rewrite onward. It uses an **Unreleased** section until a release version and publication have actually been approved. Maintainers should update it for each user-visible change; at release, move the reviewed entries into the confirmed version heading and date, and open a new Unreleased section. Do not assign a release date to a private candidate.
+This file records user-visible changes from the current rewrite onward. A reviewed release candidate may have a version heading; assign the publication date only after the registry confirms publication. Maintainers should update it for each user-visible change and open a new Unreleased section after release.
 
-## Unreleased
+## 2.0.0 (release candidate until publication)
 
-This is the breaking Node.js rewrite after the existing `v1.0.14` tag, targeting version 2.0.0. The version heading and release date will be assigned only after verified registry publication.
+This is the breaking Node.js rewrite after the existing `v1.0.14` tag. The release date will be assigned only after verified registry publication.
 
 ### Added
 
@@ -22,6 +22,7 @@ This is the breaking Node.js rewrite after the existing `v1.0.14` tag, targeting
 - Node.js 24+ and npm replace Bun as the runtime, build and test workflow.
 - Commands use explicit profile and credential scope; no implicit current-directory .env, unscoped legacy database maintenance or raw command-line API keys.
 - Local downloads and journal are scoped by profile, server, credential and destination. Prior media and legacy history are not implicitly adopted, rewritten or deleted.
+- New transfer scopes use a versioned PBKDF2-HMAC-SHA256 derivation (600,000 iterations). Matching journals from older, unpublished rewrite candidates are refused rather than automatically migrated or aliased; the explicit history-only import for published v1 remains available.
 - TLS verification is mandatory for HTTPS; custom trust uses Node's CA bundle rather than disabling certificate checks.
 - Partial transfers are explicit nonzero outcomes. Repeat downloads re-hash qualified local originals before skipping.
 - Distribution is separated from development: the version-pinned npx entrypoint targets 2.0.0, Docker delivery is a separate image workflow, and the walkthrough MP4 belongs to the repository rather than the npm tarball.
@@ -33,6 +34,7 @@ This is the breaking Node.js rewrite after the existing `v1.0.14` tag, targeting
 - Valid empty album display labels no longer block the selected album; the stable album UUID remains authoritative.
 - Unbounded/nonprogressing pagination, incomplete enumeration, unknown payloads and unsupported versions are rejected instead of producing false success. Regression coverage for historical issue #15 verifies the complete 976-original dry-run, preserved unverified conflicts (exit 5), and 12 qualified skips followed by five new downloads, so worker concurrency does not silently truncate the selected album.
 - Duplicate/colliding names do not overwrite originals; interrupted or failed publication does not invent completed file proof.
+- Diagnostic logging sanitizes terminal control sequences with a bounded forward-only pass, preserving redaction and safe output without regex denial-of-service.
 
 ## Historical baseline — v1.0.14
 

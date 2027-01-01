@@ -1,102 +1,41 @@
-## Description
+## Summary
 
-<!-- Provide a clear and concise description of what this PR does -->
+<!-- What changed, why, and how does it affect users? -->
 
-## Type of Change
+## Related issue
 
-<!-- Mark the relevant option with an "x" -->
+<!-- Link the relevant issue if there is one. Use "Closes #123" only when this PR fully resolves that issue. -->
 
-- [ ] 🐛 Bug fix (non-breaking change which fixes an issue)
-- [ ] ✨ New feature (non-breaking change which adds functionality)
-- [ ] 💥 Breaking change (fix or feature that would cause existing functionality to not work as expected)
-- [ ] 📚 Documentation update
-- [ ] 🎨 Code style update (formatting, renaming, etc.)
-- [ ] ♻️ Code refactoring (no functional changes)
-- [ ] ⚡ Performance improvement
-- [ ] ✅ Test update
-- [ ] 🔧 Build/CI configuration change
-- [ ] 🔒 Security fix
+## Type of change
 
-## Related Issues
+- [ ] Bug fix
+- [ ] Feature
+- [ ] Refactor or performance improvement
+- [ ] Documentation or tests
+- [ ] Build/CI configuration
+- [ ] Security fix
+- [ ] Breaking change
 
-<!-- Link related issues here using #issue_number -->
+## Verification
 
-Closes #
-Fixes #
-Related to #
+<!-- Describe the actual commands, results and relevant manual scenarios. -->
 
-## Changes Made
+- [ ] Added or updated focused tests for changed behavior, when applicable.
+- [ ] Ran typecheck and tests; documented any skipped or failing checks.
+- [ ] Verified package/Docker behavior when changing packaging or container files.
 
-<!-- Describe the changes in detail -->
-
--
--
--
-
-## Testing
-
-<!-- Describe the tests you ran and how to verify your changes -->
-
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] All existing tests pass locally
-- [ ] ## I have tested this manually with the following scenarios:
-  -
-
-### Test Commands
+Example commands:
 
 ```bash
-# Add test commands here
-npm test
 npm run typecheck
+npm test
+npm pack --dry-run
 ```
 
-## Checklist
+## Compatibility and privacy
 
-<!-- Mark completed items with an "x" -->
+<!-- Explain breaking behavior, configuration/state migration, and remaining limitations. -->
 
-- [ ] My code follows the project's code style guidelines
-- [ ] I have performed a self-review of my own code
-- [ ] I have commented my code, particularly in hard-to-understand areas
-- [ ] I have made corresponding changes to the documentation
-- [ ] My changes generate no new warnings or errors
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
-- [ ] Any dependent changes have been merged and published
-
-## Documentation
-
-<!-- If applicable, describe documentation changes -->
-
-- [ ] I have updated the README.md (if needed)
-- [ ] I have updated the USAGE.md (if needed)
-- [ ] I have added/updated code comments (if needed)
-- [ ] I have updated the CHANGELOG.md (if applicable)
-
-## Breaking Changes
-
-<!-- If this PR introduces breaking changes, describe them here -->
-
-- [ ] This PR introduces breaking changes
-- [ ] I have updated the documentation accordingly
-
-<!-- If breaking changes exist, describe them below: -->
-
-## Screenshots / Examples
-
-<!-- If applicable, add screenshots or examples to help explain your changes -->
-
-## Additional Notes
-
-<!-- Add any additional context, notes, or information about the PR here -->
-
----
-
-## Review Checklist for Maintainers
-
-<!-- This section is for maintainers to check -->
-
-- [ ] Code follows project style guidelines
-- [ ] Tests are passing
-- [ ] Documentation is updated
-- [ ] No breaking changes (or breaking changes are documented)
-- [ ] Security considerations addressed (if applicable)
+- [ ] Updated affected documentation and changelog.
+- [ ] Reviewed existing file/state safety, compatibility and error handling.
+- [ ] Removed credentials, private server details and personal data from code, screenshots and logs.
