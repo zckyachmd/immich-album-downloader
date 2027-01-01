@@ -10,6 +10,12 @@ Older **unreleased rewrite candidates** used a different, unversioned scope dire
 
 This is not a rejection of published 1.x history import: the explicit `state migrate` operation below remains history-only and does not trust or adopt original-file proof.
 
+## Output-mode policy (journal schema 4)
+
+The opt-in `download --file-mode 0640` or `0644` assigns a mode only to new completed originals. The job records the mode before any transfer. A v3 journal is migrated additively with default `0600`; existing proofs, membership and media are unchanged. Read-only access to v3 remains supported without upgrading it. New exact resumes inherit the recorded mode; changing mode requires a new download job. Keep a verified journal backup before migrating if needing to use an older CLI; older CLI builds cannot open a schema 4 journal.
+
+All streaming siblings remain private (created at mode `0600`). For an opt-in completed original only, after the prepared receipt and exclusive publish, the exact owned private sibling is unlinked before mode broadening. The open regular-file descriptor retains the verified inode; mode is applied through this descriptor, fsynced, and checked against the final pathname and inode before proof settlement. Recovery performs these same checks on the exact prepared inode and bytes, whether crash occurred before link, after link, after sibling removal or after mode application. Failed mode application remains incomplete with no committed proof. No settled, verified-skip or foreign/conflicting file is chmodded. `verify` checks original bytes/integrity, not ongoing ACL or permission policy; administrators may intentionally change permissions after transfer. See the [NAS permissions limitations](../USAGE.md#optional-shared-media-permissions-posixnfs).
+
 ## Guarantees
 
 - Complete remote enumeration precedes the real job and destination writes. One local destination coordination lock covers all selected albums, including programmatic album download. The permanent private `.immich-state/destination-lock.sqlite` is an empty SQLite coordination file, not the user's download ledger. SQLite's OS-backed write lock is released on process termination; no PID, age lease, file deletion or speculative stale-lock breaking. Another job to exactly the same canonical root returns a bounded busy error even when its profile or state root differs. Dry-run does not create output/state.

@@ -14,6 +14,7 @@ import { JournalIntegrityError, transferStatus, transferHistory, verifyTransferP
 import { id as checkedAlbumId } from "../immich/contracts/normalize";
 import { migrateLegacyState, backupTransferState, restoreTransferState, listLegacyImports, resetTransferState, listTransferConflicts, acknowledgeTransferConflict } from "../lib/stateMaintenance";
 import type { AppConfig } from "../lib/config";
+import { parseOutputFileMode, formatOutputFileMode, type OutputFileMode } from "../lib/outputFileMode";
 import type { CliArgs } from "../lib/types";
 
 declare const __APP_VERSION__: string;
@@ -42,7 +43,7 @@ export function exitFor(error: unknown): number {
   if (error instanceof ConfigurationError || getErrorCode(error) === "VALIDATION_ERROR" || error instanceof CommanderError) return 2;
   const code = getErrorCode(error);
   if (code === "UNSUPPORTED_IMMICH_VERSION") return 4;
-  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR" || code === "RESUME_SOURCE_CHANGED" || code === "RESUME_POLICY_UNAVAILABLE" || code === "STATE_SCOPE_UPGRADE_REQUIRED") return 5;
+  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR" || code === "RESUME_SOURCE_CHANGED" || code === "RESUME_POLICY_UNAVAILABLE" || code === "FILE_MODE_FAILED" || code === "STATE_SCOPE_UPGRADE_REQUIRED") return 5;
   if (code === "NETWORK_ERROR") return 6;
   if (code === "API_ERROR") {
     const status = (error as { statusCode?: number }).statusCode;
@@ -124,14 +125,14 @@ function baseCommand(cmd: Command): Command {
 
 interface DownloadOptions extends RuntimeOptions {
   all?: boolean; album?: string[]; only?: string; exclude?: string;
-  dryRun?: boolean; limitSize?: number; force?: boolean; resumeFailed?: boolean;
+  dryRun?: boolean; limitSize?: number; fileMode?: OutputFileMode; force?: boolean; resumeFailed?: boolean;
 }
 
 function downloadArgs(o: GlobalOptions & DownloadOptions): CliArgs {
   const args = {
     _: [], $0: "immich-album-downloader", all: Boolean(o.all), album: o.album,
     concurrency: o.concurrency, exclude: o.exclude, "dry-run": Boolean(o.dryRun),
-    "limit-size": o.limitSize, "max-retries": o.maxRetries, only: o.only,
+    "limit-size": o.limitSize, "file-mode": o.fileMode, "max-retries": o.maxRetries, only: o.only,
     output: o.output, interactive: interactive(o), "reset-config": false,
     "save-config": false, force: Boolean(o.force), "resume-failed": Boolean(o.resumeFailed),
     verbose: Boolean(o.verbose), "cleanup-db-all": false, "list-backups": false, help: false,
@@ -294,7 +295,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
   baseCommand(program.command("download").description("Download explicitly selected albums"))
     .option("-a, --all").option("--album <id...>").option("--only <name>").option("-e, --exclude <name>")
     .option("-d, --dry-run").option("-c, --concurrency <n>", "", positive).option("-r, --max-retries <n>", "", positive)
-    .option("-l, --limit-size <mb>", "", positive).option("-f, --force").option("-R, --resume-failed")
+    .option("-l, --limit-size <mb>", "", positive).option("--file-mode <mode>", "new completed originals only: 0600 (default), 0640 or 0644", parseOutputFileMode).option("-f, --force").option("-R, --resume-failed")
     .action(async (_opts, cmd) => execute("download", async () => {
       const opts = allOptions<DownloadOptions>(cmd);
       if (!interactive(opts) && !opts.all && !opts.album?.length && !opts.only && !opts.exclude) throw new ConfigurationError("Choose --all or --album <id> for unattended download.");
@@ -309,7 +310,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(jobId))throw new ConfigurationError("A valid transfer job UUID is required.");
       const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
       const plan=await exactResumeSelection(config.defaultOutput,jobId);
-      if(!plan.planned)return {mode:"resume-job",status:"complete",resumedFrom:jobId,planned:0,downloaded:0,skipped:0,failed:0,selectedAlbums:0,processedAlbums:0,completedAlbums:0,remainingAlbums:0,membershipCount:0,filtered:0,localVerified:0,localOnlyDownloaded:0};
+      if(!plan.planned)return {mode:"resume-job",status:"complete",resumedFrom:jobId,fileMode:formatOutputFileMode(plan.fileMode),planned:0,downloaded:0,skipped:0,failed:0,selectedAlbums:0,processedAlbums:0,completedAlbums:0,remainingAlbums:0,membershipCount:0,filtered:0,localVerified:0,localOnlyDownloaded:0};
       return executeDownload({...downloadArgs({...opts,album:plan.albumIds,output:config.defaultOutput}),"resume-job":jobId},config);
     })());
   const state=program.command("state").description("Explicit local transfer-state maintenance; media preserved");

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { build } from "esbuild";
+import { DatabaseSync } from "node:sqlite";
 
 const cli=fileURLToPath(new URL("../../dist/main.js",import.meta.url)),KEY="synthetic-resume-key";
 const ALBUM="11111111-1111-4111-8111-111111111111";
@@ -110,4 +111,41 @@ test("exact resume of interrupted unstarted item preserves original size filter 
   const script=`import {configureStateScope,acquireDestinationLock,TransferState,plannedOriginal,albumComponent} from ${JSON.stringify(pathToFileURL(bundle).href)};const config={baseUrl:process.env.IMMICH_BASE_URL,apiKey:process.env.IMMICH_API_KEY,defaultOutput:process.env.DEFAULT_OUTPUT};configureStateScope(config,"ephemeral");const lock=await acquireDestinationLock(config.defaultOutput);const state=await TransferState.open(lock);const item=plannedOriginal(${JSON.stringify(ALBUM)},${JSON.stringify(asset)},albumComponent(${JSON.stringify(albumName)},${JSON.stringify(ALBUM)}),${JSON.stringify(asset.originalFileName)},2*1024*1024);const job=await state.start([item],{selectedAlbums:1,missing:0,resume:false,limitBytes:1024*1024});await state.finish(job,"interrupted");state.close();lock.release();console.log(job);`;
   const p=spawn(process.execPath,["--input-type=module","-e",script],{env:f.env,stdio:["ignore","pipe","pipe"]});let job="",err="";p.stdout.on("data",c=>job+=c);p.stderr.on("data",c=>err+=c);assert.equal(await new Promise(resolve=>p.once("exit",resolve)),0,err);
   const resumed=await f.run(["resume",job.trim()]);assert.equal(resumed.code,0,JSON.stringify(resumed.result));assert.equal(resumed.result.data.filtered,1);assert.equal(resumed.result.data.downloaded,0);assert.equal(originals(f).length,0);
+});
+
+
+test("explicit file mode is displayable, persists exact resume, leaves verified originals untouched, and survives backup/reset/restore",{skip:process.platform==="win32"},async t=>{
+  const f=await fixture(t),dry=await f.run(["download","--album",ALBUM,"--file-mode","0640","--dry-run"]);
+  assert.equal(dry.code,0);assert.equal(dry.result.data.fileMode,"0640");await assert.rejects(fs.lstat(path.join(f.root,"media")),e=>e.code==="ENOENT");
+  const before=f.requests.length;for(const mode of ["0777","0666","644","0755"]){const invalid=await f.run(["download","--album",ALBUM,"--file-mode",mode]);assert.notEqual(invalid.code,0);}
+  assert.equal(f.requests.length,before);
+  const partial=await f.run(["download","--album",ALBUM,"--file-mode","0640"]);assert.equal(partial.code,5);assert.equal(partial.result.data.fileMode,"0640");
+  const job=partial.result.data.jobId,dir=await mediaDir(f.root),prior=(await fs.readdir(dir))[0];assert.equal((await fs.stat(path.join(dir,prior))).mode&0o777,0o640);
+  assert.notEqual((await f.run(["resume",job,"--file-mode","0644"])).code,0);
+  f.allowSecond();const resumed=await f.run(["resume",job]);assert.equal(resumed.code,0);assert.equal(resumed.result.data.fileMode,"0640");
+  const files=await fs.readdir(dir);assert.equal(files.length,2);for(const name of files)assert.equal((await fs.stat(path.join(dir,name))).mode&0o777,0o640);
+  const unchanged=await f.run(["download","--album",ALBUM,"--file-mode","0644"]);assert.equal(unchanged.code,0);assert.equal(unchanged.result.data.skipped,2);for(const name of files)assert.equal((await fs.stat(path.join(dir,name))).mode&0o777,0o640);
+  const status=await f.run(["status","--transfers"]);assert.equal(status.result.data.latestJob.fileMode,"0644");
+  const history=await f.run(["history",resumed.result.data.jobId]);assert.equal(history.result.data.job.fileMode,"0640");
+  assert.equal((await f.run(["verify"])).code,0);
+  const backup=path.join(f.root,"mode-backup.sqlite"),resetBackup=path.join(f.root,"reset-backup.sqlite");
+  assert.equal((await f.run(["state","backup","--to",backup])).code,0);
+  const preview=await f.run(["state","reset"]);assert.equal(preview.code,0);
+  assert.equal((await f.run(["state","reset","--apply","--yes","--plan-hash",preview.result.data.planHash,"--backup-to",resetBackup])).code,0);
+  const restore=await f.run(["state","restore","--from",backup]);assert.equal(restore.code,0);
+  assert.equal((await f.run(["state","restore","--from",backup,"--apply","--yes","--plan-hash",restore.result.data.planHash])).code,0);
+  assert.equal((await f.run(["history",resumed.result.data.jobId])).result.data.job.fileMode,"0640");
+  assert.equal((await f.run(["verify"])).code,0);for(const name of files)assert.equal((await fs.stat(path.join(dir,name))).mode&0o777,0o640);
+});
+
+test("prior v3 journal remains readable without mutation and upgrades with private default exact resume",{skip:process.platform==="win32"},async t=>{
+  const f=await fixture(t),partial=await f.run(["download","--album",ALBUM]);assert.equal(partial.code,5);
+  const job=partial.result.data.jobId,dbPath=await ledger(f.root),dir=await mediaDir(f.root),first=(await fs.readdir(dir))[0];
+  assert.equal((await fs.stat(path.join(dir,first))).mode&0o777,0o600);
+  const db=new DatabaseSync(dbPath);db.exec("UPDATE jobs SET plan_version=3; ALTER TABLE jobs DROP COLUMN file_mode; PRAGMA user_version=3; PRAGMA wal_checkpoint(TRUNCATE)");db.close();
+  const oldHash=await hash(dbPath);const history=await f.run(["history",job]);assert.equal(history.code,0);assert.equal(history.result.data.job.fileMode,"0600");assert.equal(await hash(dbPath),oldHash);
+  const oldBackup=path.join(f.root,"v3-backup.sqlite");assert.equal((await f.run(["state","backup","--to",oldBackup])).code,0);assert.equal((await f.run(["state","restore","--from",oldBackup])).code,0);assert.equal(await hash(dbPath),oldHash);
+  f.allowSecond();const resumed=await f.run(["resume",job]);assert.equal(resumed.code,0);assert.equal(resumed.result.data.fileMode,"0600");
+  const upgraded=new DatabaseSync(dbPath,{readOnly:true});assert.equal(upgraded.prepare("PRAGMA user_version").get().user_version,4);assert.equal(upgraded.prepare("SELECT file_mode FROM jobs WHERE id=?").get(job).file_mode,0o600);upgraded.close();
+  for(const name of await fs.readdir(dir))assert.equal((await fs.stat(path.join(dir,name))).mode&0o777,0o600);assert.equal((await f.run(["verify"])).code,0);
 });

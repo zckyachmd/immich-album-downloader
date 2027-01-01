@@ -9,6 +9,7 @@ export { TRANSFER_JOURNAL_APPLICATION_ID } from "../config/scopeCompatibility";
 import { AppError } from "./errors";
 import type { DestinationLock } from "./destinationLock";
 import type { TransferIntentPaths, TransferIdentity, TransferJournalHooks, TransferReceipt } from "./atomicTransfer";
+import { finalizePublishedOutputMode, OutputFileModeError, PRIVATE_OUTPUT_MODE, requireSupportedOutputMode, validOutputFileMode, type OutputFileMode } from "./outputFileMode";
 import { inspectExisting } from "./transferPaths";
 
 export interface LegacyHistoryRecord { albumId:string; assetId:string; status:"downloaded"|"failed"|"skip"; reportedAt:number|null }
@@ -94,7 +95,7 @@ export class TransferState {
         db.prepare("INSERT INTO scope VALUES(1,?,?)").run(lock.root,scopeId);
         db.exec("COMMIT");
       } else {
-        if (![1,2,3].includes(Number(version)) || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
+        if (![1,2,3,4].includes(Number(version)) || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
         const scope = db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
         if (scope?.root !== lock.root || scope?.scope_id !== scopeId) throw fail();
         db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
@@ -116,6 +117,12 @@ export class TransferState {
           ALTER TABLE items ADD COLUMN expected_size INTEGER;
           ALTER TABLE intents ADD COLUMN acknowledged_ms INTEGER;
           PRAGMA user_version=3;
+          COMMIT;`);
+      }
+      if(Number(version)<4){
+        db.exec(`BEGIN IMMEDIATE;
+          ALTER TABLE jobs ADD COLUMN file_mode INTEGER NOT NULL DEFAULT 384 CHECK(file_mode IN (384,416,420));
+          PRAGMA user_version=4;
           COMMIT;`);
       }
       return new TransferState(db, lock);
@@ -144,11 +151,13 @@ export class TransferState {
       return {imported:records.length,alreadyImported:false};
     });
   }
-  async start(items: PlannedOriginal[], metadata: {selectedAlbums: number; missing: number; resume: boolean; limitBytes?:number; resumeJobId?:string}): Promise<string> {
+  async start(items: PlannedOriginal[], metadata: {selectedAlbums: number; missing: number; resume: boolean; limitBytes?:number; resumeJobId?:string; fileMode?:OutputFileMode}): Promise<string> {
     await this.lock.assertHeld();
     const id = randomUUID();
+    const fileMode=metadata.fileMode??PRIVATE_OUTPUT_MODE;
+    requireSupportedOutputMode(fileMode);
     this.transaction(() => {
-      this.db.prepare("INSERT INTO jobs(id,started_ms,ended_ms,status,selected_albums,planned_count,missing_count,mode,plan_version,limit_bytes,resumed_from) VALUES(?,?,NULL,'running',?,?,?,?,3,?,?)").run(id,now(),metadata.selectedAlbums,items.length+metadata.missing,metadata.missing,metadata.resume||metadata.resumeJobId?"resume-failed":"download",metadata.limitBytes??null,metadata.resumeJobId??null);
+      this.db.prepare("INSERT INTO jobs(id,started_ms,ended_ms,status,selected_albums,planned_count,missing_count,mode,plan_version,limit_bytes,resumed_from,file_mode) VALUES(?,?,NULL,'running',?,?,?,?,4,?,?,?)").run(id,now(),metadata.selectedAlbums,items.length+metadata.missing,metadata.missing,metadata.resume||metadata.resumeJobId?"resume-failed":"download",metadata.limitBytes??null,metadata.resumeJobId??null,fileMode);
       const insert = this.db.prepare("INSERT INTO items(job_id,album_id,asset_id,relative,source_identity,status,error_code,updated_ms,expected_size) VALUES(?,?,?,?,?,'planned',NULL,?,?)");
       for (const item of items) insert.run(id,item.albumId,item.assetId,relativePath(item.relative),item.sourceIdentity,now(),item.expectedSize??null);
     });
@@ -271,6 +280,11 @@ export class TransferState {
         if (!(await lstat(temp))) this.db.prepare("UPDATE intents SET status='cleaned',updated_ms=? WHERE id=? AND status='settled'").run(now(),row.id);
         continue;
       }
+      const policy=this.db.prepare("SELECT file_mode,plan_version FROM jobs WHERE id=?").get(row.job_id);
+      const mode=policy?.file_mode;
+      if(!validOutputFileMode(mode)||(policy?.plan_version!==4&&mode!==PRIVATE_OUTPUT_MODE)) throw fail();
+      requireSupportedOutputMode(mode);
+      if(mode!==PRIVATE_OUTPUT_MODE&&((parentInfo.mode&0o022)!==0||(process.getuid&&parentInfo.uid!==process.getuid())))throw new OutputFileModeError();
       const finalInfo = await lstat(final), tempInfo = await lstat(temp);
       if (finalInfo && !(await this.qualified(final,row))) { this.mark(row,"conflict"); continue; }
       if (!finalInfo) {
@@ -283,10 +297,18 @@ export class TransferState {
         try { await fs.link(temp,final); }
         catch { this.mark(row,"conflict"); continue; }
       }
+      if(mode!==PRIVATE_OUTPUT_MODE){
+        if(!(await this.qualified(final,row))||row.temp_dev===null||row.temp_ino===null){this.mark(row,"conflict");continue;}
+        const handle=await fs.open(final,constants.O_RDWR|(constants.O_NOFOLLOW??0));
+        try {
+          await finalizePublishedOutputMode(handle,final,temp,{dev:row.parent_dev,ino:row.parent_ino},{dev:row.temp_dev,ino:row.temp_ino},mode);
+        } finally { await handle.close(); }
+      }
       const directory = await fs.open(parent,"r");
       try { await directory.sync(); } catch (error) { if (!["EINVAL","ENOTSUP","EBADF"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
       finally { await directory.close(); }
       if (!(await this.qualified(final,row))) { this.mark(row,"conflict"); continue; }
+      if(mode!==PRIVATE_OUTPUT_MODE){const finalMode=await lstat(final);if(!finalMode||!same(finalMode,row.temp_dev!,row.temp_ino!)||(finalMode.mode&0o7777)!==mode||finalMode.nlink!==1)throw fail();}
       this.commit(row);
       if (await lstat(temp) && await this.qualified(temp,row)) await fs.unlink(temp);
       if (!(await lstat(temp))) this.db.prepare("UPDATE intents SET status='cleaned',updated_ms=? WHERE id=? AND status='settled'").run(now(),row.id);
@@ -299,17 +321,21 @@ export class TransferState {
   }
 }
 
-export interface ExactResumePlan { jobId:string; limitBytes?:number; items:PlannedOriginal[] }
+export interface ExactResumePlan { jobId:string; limitBytes?:number; fileMode:OutputFileMode; items:PlannedOriginal[] }
 export function queryExactResumePlan(db:DatabaseSync,jobId:string):ExactResumePlan{
   const basic=db.prepare("SELECT id,missing_count FROM jobs WHERE id=?").get(jobId);
   if(!basic)throw new AppError("Transfer job not found in this scope.","TRANSFER_JOB_NOT_FOUND");
-  if(Number(db.prepare("PRAGMA user_version").get()?.user_version)<3)throw new AppError("Original job policy was not recorded; explicitly start a new selection.","RESUME_POLICY_UNAVAILABLE");
-  const job=db.prepare("SELECT plan_version,limit_bytes,missing_count FROM jobs WHERE id=?").get(jobId);
-  if(job?.plan_version!==3||job.missing_count!==0)throw new AppError("Original job policy or missing members were not fully recorded; explicitly start a new selection.","RESUME_POLICY_UNAVAILABLE");
+  const version=Number(db.prepare("PRAGMA user_version").get()?.user_version);
+  if(version<3)throw new AppError("Original job policy was not recorded; explicitly start a new selection.","RESUME_POLICY_UNAVAILABLE");
+  const job=db.prepare("SELECT plan_version,limit_bytes,missing_count,"+(version>=4?"file_mode":"384 AS file_mode")+" FROM jobs WHERE id=?").get(jobId);
+  if(!job||![3,4].includes(Number(job.plan_version))||job.missing_count!==0||Number(job.plan_version)>version)throw new AppError("Original job policy or missing members were not fully recorded; explicitly start a new selection.","RESUME_POLICY_UNAVAILABLE");
   const limitBytes=job.limit_bytes===null?undefined:Number(job.limit_bytes);
   if(limitBytes!==undefined&&(!Number.isSafeInteger(limitBytes)||limitBytes<=0))throw fail();
   const items=db.prepare("SELECT album_id,asset_id,relative,source_identity,expected_size FROM items WHERE job_id=? AND status NOT IN ('committed','local_verified','filtered') ORDER BY album_id,asset_id").all(jobId)
     .map(row=>({albumId:String(row.album_id),assetId:String(row.asset_id),relative:relativePath(String(row.relative)),sourceIdentity:String(row.source_identity),expectedSize:row.expected_size===null?undefined:Number(row.expected_size)}));
   if(items.some(item=>!/^[a-f0-9]{64}$/.test(item.sourceIdentity)||(item.expectedSize!==undefined&&(!Number.isSafeInteger(item.expectedSize)||item.expectedSize<=0))))throw fail();
-  return {jobId,limitBytes,items};
+  const fileMode=job.file_mode;
+  if(!validOutputFileMode(fileMode)||(job.plan_version===3&&fileMode!==PRIVATE_OUTPUT_MODE))throw fail();
+  requireSupportedOutputMode(fileMode);
+  return {jobId,limitBytes,fileMode,items};
 }

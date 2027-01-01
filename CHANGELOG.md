@@ -2,7 +2,11 @@
 
 This file records user-visible changes from the current rewrite onward. Maintainers should update this file for each user-visible change and assign a release date only after verified publication.
 
-## 2.0.1 — Unreleased
+## 2.1.0 — Unreleased
+
+- Add explicit POSIX `download --file-mode 0600|0640|0644` for new completed media, preserving private defaults, existing originals, and exact-resume mode policy. The journal migrates v3 additively to v4. Local filesystem mode verification is distinct from NAS ACL qualification. Keep a verified journal backup before migrating if using an older CLI is important; earlier builds do not accept schema 4.
+
+## 2.0.1 — 2027-01-01
 
 ### Added
 

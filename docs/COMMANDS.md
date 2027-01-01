@@ -1,13 +1,13 @@
 # CLI command reference
 
-This reference targets version 2.0.1 on Node.js 24+. `iad` is the native executable alias introduced in 2.0.1. Install once:
+This reference targets version 2.1.0 on Node.js 24+. `iad` is the native executable alias introduced in 2.0.1. Install once:
 
 ```sh
-npm install -g immich-album-downloader@2.0.1
+npm install -g immich-album-downloader@2.1.0
 iad --help
 ```
 
-The existing `immich-album-downloader` executable remains compatible. Without a global install, replace `iad` with `npx --yes immich-album-downloader@2.0.1`; to explicitly select the short executable, run `npx --yes --package immich-album-downloader@2.0.1 iad --help`. For development, build and use `node dist/main.js`. Inspect nested commands with `iad download --help`, `iad profile add --help`, or `iad state restore --help`.
+The existing `immich-album-downloader` executable remains compatible. Without a global install, replace `iad` with `npx --yes immich-album-downloader@2.1.0`; to explicitly select the short executable, run `npx --yes --package immich-album-downloader@2.1.0 iad --help`. For development, build and use `node dist/main.js`. Inspect nested commands with `iad download --help`, `iad profile add --help`, or `iad state restore --help`.
 
 ## Global options
 
@@ -78,6 +78,7 @@ iad --profile home doctor --check-connection
 | `-c, --concurrency N` | 1–50 workers (default5); applies to download/resume. |
 | `-r, --max-retries N` | 0–10 additional transient retries (default3); applies to download/resume. |
 | `-l, --limit-size MB` | Integer 1–100000 MiB limit; filtered data is intentional exclusion, not successful proof. |
+| `--file-mode 0600\|0640\|0644` | Mode for **new completed** media only (private default `0600`); POSIX opt-in, exact resume inherits original job mode. Existing files and directories unchanged. See [permissions](../USAGE.md#optional-shared-media-permissions-posixnfs). |
 | `-f, --force` | Re-attempt without trusting previous skip, **never overwrites any existing original**. |
 | `-R, --resume-failed` | Broader scoped retry of known failed/interrupted members, distinct from exact job-ID resume. |
 

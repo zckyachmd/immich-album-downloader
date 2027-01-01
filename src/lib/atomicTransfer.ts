@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { finalizePublishedOutputMode, OutputFileModeError, PRIVATE_OUTPUT_MODE, requireSupportedOutputMode, type OutputFileMode } from "./outputFileMode";
 import { APIError, AppError, CancellationError, NetworkError } from "./errors";
 
 export interface OriginalStream {
@@ -35,6 +36,7 @@ export interface TransferOptions {
   signal?: AbortSignal;
   backoffMs?: number;
   journal?: TransferJournalHooks;
+  fileMode?: OutputFileMode;
 }
 export interface TransferReceipt {
   bytes: number;
@@ -134,6 +136,9 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
   let temp: Awaited<ReturnType<typeof fs.open>> | undefined;
   let owned: { dev: number; ino: number } | undefined;
   let journalOpened = false, prepared = false, committed = false;
+  const fileMode = options.fileMode ?? PRIVATE_OUTPUT_MODE;
+  if (fileMode !== PRIVATE_OUTPUT_MODE && ((parentStat.mode & 0o022) !== 0 || (process.getuid && parentStat.uid !== process.getuid()))) throw new OutputFileModeError();
+  let siblingRemoved = false;
   let original: OriginalStream | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let count = 0;
@@ -168,6 +173,7 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
     temp = await fs.open(tempPath, "wx", 0o600);
     const info = await temp.stat();
     owned = { dev: info.dev, ino: info.ino };
+    if (fileMode !== PRIVATE_OUTPUT_MODE && (info.mode & 0o7777 & ~PRIVATE_OUTPUT_MODE) !== 0) throw new OutputFileModeError();
     await options.journal?.opened(owned);
     reader = original.body.getReader();
     while (true) {
@@ -208,8 +214,10 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
     const sha256 = local.digest("hex");
     checkSignal(attempt);
     await temp.sync();
-    await temp.close();
-    temp = undefined;
+    if (fileMode === PRIVATE_OUTPUT_MODE) {
+      await temp.close();
+      temp = undefined;
+    }
     const parentNow = await fs.lstat(parent);
     const tempNow = await fs.lstat(tempPath);
     if (parentNow.dev !== parentStat.dev || parentNow.ino !== parentStat.ino || !parentNow.isDirectory()
@@ -230,17 +238,27 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
       if ((err as NodeJS.ErrnoException).code === "EEXIST") throw new TransferError("Destination already exists; existing files are never overwritten", "DESTINATION_EXISTS");
       throw new TransferError("Atomic no-overwrite finalization failed", "FILE_PUBLISH");
     }
+    if (fileMode !== PRIVATE_OUTPUT_MODE) {
+      await finalizePublishedOutputMode(temp!, finalPath, tempPath, {dev: parentStat.dev, ino: parentStat.ino}, owned, fileMode);
+      siblingRemoved = true;
+    }
     // Flush directory metadata where supported; never delete the completed final file.
     const dir = await fs.open(parent, "r");
     try { await dir.sync(); }
     catch (err) {
       if (!["EINVAL", "ENOTSUP", "EBADF"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
     } finally { await dir.close(); }
+    if (fileMode !== PRIVATE_OUTPUT_MODE) {
+      const verified=await temp!.stat(), named=await fs.lstat(finalPath);
+      if (!named.isFile() || named.isSymbolicLink() || named.dev!==owned.dev || named.ino!==owned.ino || verified.dev!==owned.dev || verified.ino!==owned.ino || verified.nlink!==1 || (verified.mode&0o7777)!==fileMode || (named.mode&0o7777)!==fileMode) throw new OutputFileModeError();
+    }
     await options.journal?.committed();
     committed = true;
+    if (siblingRemoved) await options.journal?.cleaned().catch(() => {});
     return receipt;
   } catch (err) {
     if (prepared && !committed) {
+      if (err instanceof OutputFileModeError) throw err;
       if (attempt.reason instanceof CancellationError) throw attempt.reason;
       throw new TransferError("Prepared original requires durable reconciliation before retry", "TRANSFER_RECONCILE_REQUIRED");
     }
@@ -282,6 +300,7 @@ function retryable(err: unknown): boolean {
 }
 
 export async function transferOriginal(openOriginal: OpenOriginal, destination: string, options: TransferOptions): Promise<TransferReceipt> {
+  requireSupportedOutputMode(options.fileMode ?? PRIVATE_OUTPUT_MODE);
   integer(options.timeoutMs, "transfer deadline", 1, 600_000);
   integer(options.idleTimeoutMs ?? options.timeoutMs, "body idle deadline", 1, 600_000);
   const retries = integer(options.maxRetries ?? 0, "retry budget", 0, 10);

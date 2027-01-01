@@ -1,3 +1,5 @@
+import type { OutputFileMode } from "./outputFileMode";
+
 export interface CliArgs {
   _: (string | number)[];
   $0: string;
@@ -7,6 +9,7 @@ export interface CliArgs {
   exclude?: string;
   "dry-run": boolean;
   "limit-size"?: number;
+  "file-mode"?: OutputFileMode;
   "max-retries"?: number;
   only?: string;
   output?: string;
@@ -55,6 +58,7 @@ export interface DownloadRunResult {
   mode: "dry-run" | "download" | "resume-failed" | "resume-job";
   jobId?:string;
   resumedFrom?:string;
+  fileMode?: string;
   status: "planned" | "complete" | "incomplete";
   selectedAlbums: number;
   processedAlbums: number;

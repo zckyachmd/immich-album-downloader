@@ -4,7 +4,7 @@
 
 Read-only album-original downloads with named server profiles, explicit credentials, no-overwrite local writes, and a durable SQLite transfer journal.
 
-> **Version 2.0.1** introduces the native `iad` command. See [the npm package](https://www.npmjs.com/package/immich-album-downloader) for available versions. Version 2.0.0 exposes only `immich-album-downloader`; the 2.x CLI is a breaking rewrite of 1.x.
+> **Version 2.1.0** adds explicit POSIX output modes for newly completed originals. The native `iad` command was introduced in 2.0.1. See [the npm package](https://www.npmjs.com/package/immich-album-downloader) for available versions. Version 2.0.0 exposes only `immich-album-downloader`; the 2.x CLI is a breaking rewrite of 1.x.
 
 ## Quick Start
 
@@ -13,7 +13,7 @@ Prerequisite: **Node.js 24 or newer**, with npm/npx. Choose either way to run th
 **Install once for a persistent command**:
 
 ```sh
-npm install -g immich-album-downloader@2.0.1
+npm install -g immich-album-downloader@2.1.0
 iad --version
 ```
 
@@ -22,8 +22,8 @@ The full command `immich-album-downloader` remains available. Update the global 
 **Run without installing globally:**
 
 ```sh
-npx --yes immich-album-downloader@2.0.1 --help
-npx --yes --package immich-album-downloader@2.0.1 iad setup
+npx --yes immich-album-downloader@2.1.0 --help
+npx --yes --package immich-album-downloader@2.1.0 iad setup
 ```
 
 `npx` uses an execution cache and does not leave a persistent `iad` command in your shell. Pin the package version for reproducibility.
@@ -63,27 +63,41 @@ iad --profile home download --all
 iad --profile home verify
 ```
 
-For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. If using npx, replace `iad` with `npx --yes immich-album-downloader@2.0.1` in each example.
+For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. If using npx, replace `iad` with `npx --yes immich-album-downloader@2.1.0` in each example.
 
 See every command and option: `iad --help`, `... download --help`, or [Command reference](docs/COMMANDS.md). The [Usage guide](USAGE.md) covers explicit credential input, private certificates, resume, conflict recovery and maintenance.
 
 > **Upgrading from the unreleased rewrite preview?** If you receive `STATE_SCOPE_UPGRADE_REQUIRED`, previous transfer history is preserved. See [the migration boundary](docs/durable-transfer-state.md#earlier-unreleased-rewrite-state) before proceeding; never delete the old journal or overwrite media. Published 1.x database history remains eligible for explicit history-only import.
 
+## Shared media permissions
+
+Private mode `0600` remains the default. For new completed originals only, select `--file-mode 0640` to allow owning-group read access, or `0644` if the destination is intentionally shared more broadly:
+
+```sh
+ALBUM_ID='11111111-1111-4111-8111-111111111111' # replace with your album ID
+iad --profile home download --album "$ALBUM_ID" --file-mode 0640 --dry-run
+iad --profile home download --album "$ALBUM_ID" --file-mode 0640
+```
+
+Exact job resume inherits the recorded mode. Existing files, credentials, private parts and directory modes are unchanged. NAS ACLs, parent-directory traversal and identity mapping remain administrator-controlled; matching mode bits do not certify a QNAP/NFS reader. **Before upgrading a v3 journal:** consider a verified private `state backup`; the additive journal schema 4 migration preserves v3 data, but prior CLI versions cannot open v4. See [usage](USAGE.md#optional-shared-media-permissions-posixnfs).
+
 ## What it does
 
 - Select accessible albums by ID, name/filter, or all; preview the complete plan before downloading.
-- Stream originals, preserving album and asset identity in collision-safe filenames. Existing originals are never overwritten, even with `--force`.
+- Stream originals, preserving album and asset identity in collision-safe filenames. Existing originals are never overwritten, even with `--force`. The private media default is `0600`; the opt-in `--file-mode` controls newly completed files only (see [usage](USAGE.md#optional-shared-media-permissions-posixnfs)).
 - Resume an exact interrupted job, skip locally verified originals, and inspect history or verify stored bytes without network requests.
 - Manage named profiles and local credentials independently from media and transfer state.
 - Import recognized old SQLite history explicitly; backup/restore/reset scoped journals with a reviewed plan and independent backup. Imported history is not file proof.
 
 ## Preview
 
+**v2.0.1 CLI walkthrough**
+
 https://github.com/user-attachments/assets/55910397-5b7b-4d38-8d52-02f0e8afdc43
 
 [Open the MP4 file separately](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
 
-The 2-minute 37-second silent English walkthrough shows selected output from the actual packed v2.0.1 CLI, executed against an isolated synthetic fixture. It demonstrates temporary npx execution, installing the native `iad` alias, the compatible long command, verified interactive setup, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. The preview was captured before npm publication using the local package archive; no real hostnames, keys, private paths or media are shown. Docker is a usage reference, not an execution captured in the preview.
+The 2-minute 37-second silent English walkthrough shows selected output from the actual packed v2.0.1 CLI, executed against an isolated synthetic fixture. It demonstrates temporary npx execution, installing the native `iad` alias, the compatible long command, verified interactive setup, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. The preview was captured before npm publication using the local package archive; no real hostnames, keys, private paths or media are shown. Docker is a usage reference, not an execution captured in the preview. This existing v2.0.1 video does not demonstrate the new v2.1.0 file-mode option; see [shared media permissions](USAGE.md#optional-shared-media-permissions-posixnfs) for that feature.
 
 ## Compatibility and evidence
 
@@ -99,20 +113,20 @@ On the official local v4.0.1 lab, each Node runtime discovered owned/shared/empt
 
 A separate real-server v4.0.1 run completed **84 originals (616,099,645 bytes)** after deliberate cancellation and exact job resume. One large original exceeded the then-default 30-second per-attempt timeout; an exact resume with an explicit 180-second timeout completed it. Repeating the selection skipped all 84 after local verification; a read-only verify checked 84 with no missing, changed or conflicting files. The original-transfer default has since been raised to a finite 180 seconds while retaining shorter response-header, body-idle and metadata limits. The complete real-server run was not repeated after this default-only change; the explicit 180-second recovery was observed in the prior run. These are anonymized aggregate results, not a remote checksum claim, broad server/NAS certification or filesystem qualification.
 
-Version 2.0.1 source QA at commit `878b4092`: **186 tests passed on each Node 24/26** (61 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, and forward-only log sanitization. Typecheck passed on both runtimes. Both executable names passed actual temporary global npm installation and npx archive checks on both runtimes. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
+Version 2.1.0 source QA: **192 tests passed on each Node 24/26** (67 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, forward-only log sanitization, exact-mode crash recovery, no chmod on existing/conflicting files and v3-to-v4 journal migration. Typecheck passed on both runtimes. Both executable names were verified via temporary npm installation and npx archive checks in the v2.0.1 release. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
 
 ## Docker
 
-The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The multi-architecture image is published to GHCR after the container workflow passes. Pin an available release tag for reproducible runs; the examples target `ghcr.io/zckyachmd/immich-album-downloader:v2.0.1`. The workflow also provides main and commit-SHA images. For a local build, use the Development section.
+The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The multi-architecture image is published to GHCR after the container workflow passes. Pin an available release tag for reproducible runs; the examples target `ghcr.io/zckyachmd/immich-album-downloader:v2.1.0`. The workflow also provides main and commit-SHA images. For a local build, use the Development section.
 
 ```sh
 docker run --rm -it \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:v2.0.1 setup
+  ghcr.io/zckyachmd/immich-album-downloader:v2.1.0 setup
 
 docker run --rm \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:v2.0.1 \
+  ghcr.io/zckyachmd/immich-album-downloader:v2.1.0 \
   --profile home download --all --dry-run --non-interactive
 ```
 
@@ -135,7 +149,7 @@ For local package QA, build then create a local tarball (no registry publication
 ```sh
 npm pack --ignore-scripts
 # Use the exact tarball filename printed by npm.
-npx --yes --package ./immich-album-downloader-2.0.1.tgz iad --help
+npx --yes --package ./immich-album-downloader-2.1.0.tgz iad --help
 ```
 
 Run quality checks:

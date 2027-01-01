@@ -10,6 +10,7 @@ import { isInteractive } from "../lib/helpers";
 import { checkHealthOrThrow } from "../lib/health";
 import { log, logWarn } from "../lib/logger";
 import type { CliArgs, DownloadRunResult, ImmichAlbum } from "../lib/types";
+import { formatOutputFileMode, PRIVATE_OUTPUT_MODE, requireSupportedOutputMode } from "../lib/outputFileMode";
 import { withTransferJob, type JobScope, type DownloadAlbumResult } from "../lib/download";
 import { id as checkedAlbumId } from "../immich/contracts/normalize";
 
@@ -25,11 +26,12 @@ export const markDatabaseLoaded = () => {
 };
 
 const validateFlags = (options: CliArgs): void => {
-  if(options["resume-job"]&&(!options.album?.length||options.all||options.only||options.exclude||options.force||options["dry-run"]||options["resume-failed"]||options["limit-size"]!==undefined))
+  if(options["resume-job"]&&(!options.album?.length||options.all||options.only||options.exclude||options.force||options["dry-run"]||options["resume-failed"]||options["limit-size"]!==undefined||options["file-mode"]!==undefined))
     throw new ValidationError("Exact resume cannot be combined with a changed selection or policy.","resume-job");
   if ([options.all, Boolean(options.only), Boolean(options.exclude), Boolean(options.album?.length)].filter(Boolean).length > 1) {
     throw new ValidationError("Choose only one album selection mode.", "album-selection");
   }
+  requireSupportedOutputMode(options["file-mode"] ?? PRIVATE_OUTPUT_MODE);
   const limitSize = options["limit-size"];
   if (limitSize !== undefined) {
     if (isNaN(limitSize)) {
@@ -191,6 +193,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
   const aggregate: DownloadRunResult = {
     mode: options["dry-run"] ? "dry-run" : options["resume-job"] ? "resume-job" : options["resume-failed"] ? "resume-failed" : "download",
     resumedFrom:options["resume-job"],
+    fileMode:formatOutputFileMode(options["file-mode"] ?? PRIVATE_OUTPUT_MODE),
     status: "incomplete", selectedAlbums: targets.length, processedAlbums: 0, completedAlbums: 0,
     remainingAlbums: targets.length, membershipCount, planned: 0, downloaded: 0, skipped: 0,
     failed: 0, filtered: 0, localVerified: 0, localOnlyDownloaded: 0,
@@ -202,7 +205,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     if (complete) aggregate.completedAlbums++;
   };
   const execute = async (job?: JobScope): Promise<DownloadRunResult> => {
-  if(job)aggregate.jobId=job.jobId;
+  if(job){aggregate.jobId=job.jobId;aggregate.fileMode=formatOutputFileMode(job.fileMode);}
   for (const [i, album] of targets.entries()) {
     if (cancellationToken.isCancelled()) {
       logWarn(`\n⚠️  Download cancelled. Processed ${i}/${targets.length} album(s).`);
@@ -290,5 +293,5 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
   return withTransferJob(targets,resolvedOutputDir,!!options["resume-failed"],async job=>{
     const result=await execute(job);
     return {result,complete:result.status==="complete"};
-  },{resumeJobId:options["resume-job"],limitBytes:options["limit-size"]===undefined?undefined:Math.floor(options["limit-size"]*1024*1024)});
+  },{resumeJobId:options["resume-job"],fileMode:options["file-mode"],limitBytes:options["limit-size"]===undefined?undefined:Math.floor(options["limit-size"]*1024*1024)});
 };

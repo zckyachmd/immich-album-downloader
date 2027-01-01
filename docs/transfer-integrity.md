@@ -15,3 +15,8 @@ Historic databases/media remain untouched unless the operator explicitly imports
 ## Safety boundary
 
 Use a private destination directory not writable by unrelated users. Node path checks use canonical parent paths, symlink and inode checks before publication; the runtime does not offer portable directory-FD-relative linking to defend against a hostile same-privilege local process racing the last check. Filesystems with unreliable hard-link semantics, network-mounted state or unsupported system I/O remain unverified. A kernel-blocked write/fsync cannot be forcibly bounded by a JavaScript timer; available-space budgeting and exclusive atomic publication prevent marking interrupted/failed files as verified under normal local filesystem behavior. Temporary files are removed only when ownership and parent identity are provable; crash leftovers are not automatically glob-deleted. The limited local v4.0.1 lab is not NAS, Windows, network-filesystem or power-loss qualification; these remain unqualified environments.
+
+
+## Optional output mode
+
+The private default remains `0600`. An explicitly shared output mode (`0640` or `0644`) applies only after a new original is complete and exclusively published. The owned `.part` name is removed before mode broadening, and the open descriptor's inode and permissions are verified and synced before durable proof. Existing files are never chmodded. Mode/ACL behavior on NAS filesystems must be independently qualified; see the [usage guide](../USAGE.md#optional-shared-media-permissions-posixnfs).

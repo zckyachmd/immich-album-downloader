@@ -1,23 +1,23 @@
 # Usage guide
 
-This guide targets the **2.0.1 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not 2.0.0. For source development, see [README](README.md).
+This guide targets the **2.1.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not 2.0.0. For source development, see [README](README.md).
 
 ## 1. Choose a connection
 
 Install once for a persistent `iad` command, or use npx without global installation:
 
 ```sh
-npm install -g immich-album-downloader@2.0.1
+npm install -g immich-album-downloader@2.1.0
 iad --help
 iad setup
 ```
 
 ```sh
-npx --yes immich-album-downloader@2.0.1 --help
-npx --yes --package immich-album-downloader@2.0.1 iad setup
+npx --yes immich-album-downloader@2.1.0 --help
+npx --yes --package immich-album-downloader@2.1.0 iad setup
 ```
 
-The examples below use the real installed command `iad`; the compatible full command is `immich-album-downloader`. To run without a global install, replace `iad` with `npx --yes immich-album-downloader@2.0.1`. Alternatively, use `node dist/main.js` after building the source. See [Command reference](docs/COMMANDS.md) for all flags.
+The examples below use the real installed command `iad`; the compatible full command is `immich-album-downloader`. To run without a global install, replace `iad` with `npx --yes immich-album-downloader@2.1.0`. Alternatively, use `node dist/main.js` after building the source. See [Command reference](docs/COMMANDS.md) for all flags.
 
 In a TTY (without `--json` or `--non-interactive`), setup asks for server URL, masked API key and destination, then validates before saving. Saving the credential is optional and explicitly confirmed. Without a TTY, use the scripted profile flow below. No arguments offer setup only when there is no profile; non-TTY prints help.
 
@@ -79,6 +79,21 @@ iad --profile home download --all --concurrency 5 --max-retries 3
 Use the exact ID from albums output; empty display labels can be valid, and directory identity includes the stable UUID. `--album <id...>` can select multiple IDs, `--all` chooses the accessible catalog. Choose exactly one selection mode: all, explicit IDs, include-name substring, or exclude-name substring. The modes cannot be combined; filters are case-insensitive. A preview does not write media or journal state. `--limit-size <mb>` accepts integers 1–100000 (MiB, 1024² bytes) and intentionally filters assets exceeding the limit. Dry-run enumerates all selected albums and reports counts, without original downloads, media or journal writes. This is not an immutable server snapshot; concurrent membership changes can cause explicit incomplete errors.
 
 Original bytes are streamed, hashed locally and published only with exclusive no-overwrite semantics. The canonical album directory is sanitized display name + album UUID, and filename collisions receive deterministic asset-derived suffixes. `--force` cannot replace existing files, including verified originals; use a **new** destination for a fresh copy.
+
+### Optional shared media permissions (POSIX/NFS)
+
+New originals keep private mode `0600` by default. If you deliberately want readers other than the downloader's user to read **new completed media**, choose an explicit mode on the download command:
+
+```sh
+ALBUM_ID='11111111-1111-4111-8111-111111111111' # replace with your album ID
+iad --profile home download --album "$ALBUM_ID" --file-mode 0640 --dry-run
+iad --profile home download --album "$ALBUM_ID" --file-mode 0640
+```
+
+- `0600`: owner read/write (default); `0640`: authorized owning-group read; `0644`: mode bits allow other readers, only use on a share intentionally intended for them. No executable or group/world-writable modes are accepted. Nondefault shared modes are supported only on POSIX systems; Windows keeps the private default.
+- This is **not** a recursive chmod, ACL editor, ownership change or permission migration. Streaming parts, credential files, state/lock files, logs and directory creation retain their private defaults. Existing originals (including verified skips or conflicts) are never chmodded. The completed bytes are published exclusively, then the exact newly owned inode is assigned and checked for the requested mode before recording proof. A failed or unsupported chmod is an incomplete transfer, not a successful download; the complete original is preserved. Inspect `history JOB_ID` for `FILE_MODE_FAILED`, correct the filesystem permissions or ACL with your administrator, and retry exact `resume JOB_ID`. Do not manually delete the prepared journal or overwrite the retained original.
+- The mode is recorded in the job and displayed in dry-run/history. Exact `resume JOB_ID` inherits it; a new `download` or `--resume-failed` job defaults to `0600` unless explicitly selected again. The database upgrades to journal schema 4; keep a verified pre-upgrade journal backup if you need to return to an earlier CLI. Earlier v3 jobs retain `0600` policy; no existing media are changed.
+- For NAS/NFS, the server controls owner/group mapping and effective ACLs. NFSv4.1 mode changes can adjust inherited ACL entries; see [RFC 8881 §6.4.1](https://www.rfc-editor.org/rfc/rfc8881.html#section-6.4.1). A matching mode is not proof that a particular NAS account can read a file. Parent and album directories must permit traversal for the intended readers through your existing administrator-managed permissions. The downloader does not change directory modes and requires an owner-controlled, non-group/world-writable album directory for shared mode. Test on an isolated album with the actual downloading and reading identities before using it on shared media. Do not recursively open existing media or private state. QNAP/NFSv4.1-specific ACL behavior is not certified by the local POSIX tests.
 
 ## 3. Resume, inspect and verify
 

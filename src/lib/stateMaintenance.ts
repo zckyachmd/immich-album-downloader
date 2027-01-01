@@ -68,7 +68,7 @@ function checkIntegrity(db:DatabaseSync){
 interface Scope { root:string; id:string }
 function validateJournal(db:DatabaseSync,scope:Scope){
   if(db.prepare("PRAGMA application_id").get()?.application_id!==TRANSFER_JOURNAL_APPLICATION_ID||
-    ![1,2,3].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unsafe();
+    ![1,2,3,4].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unsafe();
   const row=db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
   if(row?.root!==scope.root||row?.scope_id!==scope.id)throw new AppError("Backup belongs to a different profile, credential or destination scope.","STATE_SCOPE_MISMATCH");
   const version=Number(db.prepare("PRAGMA user_version").get()?.user_version);
@@ -81,6 +81,7 @@ function validateJournal(db:DatabaseSync,scope:Scope){
   };
   if(version>=2){expected.legacy_imports=["source_hash","imported_ms","total"];expected.legacy_records=["source_hash","album_id","asset_id","reported_status","reported_ms"];}
   if(version>=3){expected.jobs.push("plan_version","limit_bytes","resumed_from");expected.items.push("expected_size");expected.intents.push("acknowledged_ms");}
+  if(version>=4)expected.jobs.push("file_mode");
   const tables=db.prepare("SELECT name,type,sql FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%'").all();
   if(tables.length!==Object.keys(expected).length)throw unsafe();
   for(const table of tables){
@@ -90,6 +91,7 @@ function validateJournal(db:DatabaseSync,scope:Scope){
     if(columns.some(row=>row.hidden!==0)||JSON.stringify(columns.map(row=>row.name))!==JSON.stringify(expected[name]))throw unsafe();
   }
   if(db.prepare("SELECT 1 FROM proofs WHERE bytes<=0 OR length(sha256)<>64 OR verification NOT IN ('local-only','remote-verified') LIMIT 1").get())throw unsafe();
+  if(version>=4&&db.prepare("SELECT 1 FROM jobs WHERE file_mode NOT IN (384,416,420) OR (plan_version<4 AND file_mode<>384) LIMIT 1").get())throw unsafe();
   checkIntegrity(db);
 }
 function validateSnapshot(file:string,scope:Scope){const db=immutable(file);try{validateJournal(db,scope);}finally{db.close();}}

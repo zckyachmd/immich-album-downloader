@@ -6,6 +6,7 @@ import { cancellationToken } from "./cancellation";
 import { AppError, CancellationError } from "./errors";
 import type { ImmichAlbum, ImmichAsset } from "./types";
 import { transferAsset } from "./transfer";
+import { PRIVATE_OUTPUT_MODE, requireSupportedOutputMode, type OutputFileMode } from "./outputFileMode";
 import { TransferError } from "./atomicTransfer";
 import { albumComponent, assetComponents, inspectExisting, prepareAlbumDirectory } from "./transferPaths";
 
@@ -14,7 +15,7 @@ import { runtimeStateDirectory } from "../config/runtime";
 import { TransferState, plannedOriginal, type PlannedOriginal } from "./transferState";
 
 interface AlbumPlan { entries: { asset: ImmichAsset; request: PlannedOriginal; name: string }[]; missing: number; albumName: string }
-export interface JobScope { state: TransferState; jobId: string; plans: ReadonlyMap<string, AlbumPlan>; limitBytes?:number }
+export interface JobScope { state: TransferState; jobId: string; plans: ReadonlyMap<string, AlbumPlan>; limitBytes?:number; fileMode:OutputFileMode }
 export interface DownloadOptions {
   force?: boolean;
   resumeFailed?: boolean;
@@ -23,6 +24,7 @@ export interface DownloadOptions {
   maxRetries?: number;
   concurrencyLimit?: number;
   limitSize?: number;
+  fileMode?: OutputFileMode;
   config: AppConfig;
   job?: JobScope;
 }
@@ -70,7 +72,7 @@ function makeAlbumPlan(album: ImmichAlbum, state: TransferState, resume: boolean
 }
 
 /** Complete enumeration occurs before this boundary. One lock covers all selected albums. */
-export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: string, resume: boolean, execute: (job: JobScope)=>Promise<{ result: T; complete: boolean }>, policy:{limitBytes?:number;resumeJobId?:string}={}): Promise<T> {
+export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: string, resume: boolean, execute: (job: JobScope)=>Promise<{ result: T; complete: boolean }>, policy:{limitBytes?:number;resumeJobId?:string;fileMode?:OutputFileMode}={}): Promise<T> {
   const controller=new AbortController();
   const unsubscribe=cancellationToken.onCancel(()=>controller.abort());
   if(cancellationToken.isCancelled()) controller.abort();
@@ -89,9 +91,11 @@ export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: strin
     for(const item of exact?.items??[]){const items=byAlbum.get(item.albumId)??[];items.push(item);byAlbum.set(item.albumId,items);}
     if(exact&&[...byAlbum.keys()].some(id=>!albums.some(album=>album.id===id)))throw new TransferError("Original resume album is no longer in the selected membership","RESUME_SOURCE_CHANGED");
     const limitBytes=exact?exact.limitBytes:policy.limitBytes;
+    const fileMode=exact?.fileMode??policy.fileMode??PRIVATE_OUTPUT_MODE;
+    requireSupportedOutputMode(fileMode);
     const plans=new Map(albums.map(album=>[album.id,makeAlbumPlan(album,state!,resume,exact?(byAlbum.get(album.id)??[]):undefined)]));
-    jobId=await state.start([...plans.values()].flatMap(plan=>plan.entries.map(e=>e.request)),{selectedAlbums:albums.length,missing:[...plans.values()].reduce((n,p)=>n+p.missing,0),resume,limitBytes,resumeJobId:policy.resumeJobId});
-    const outcome=await execute({state,jobId,plans,limitBytes});
+    jobId=await state.start([...plans.values()].flatMap(plan=>plan.entries.map(e=>e.request)),{selectedAlbums:albums.length,missing:[...plans.values()].reduce((n,p)=>n+p.missing,0),resume,limitBytes,fileMode,resumeJobId:policy.resumeJobId});
+    const outcome=await execute({state,jobId,plans,limitBytes,fileMode});
     await state.finish(jobId,outcome.complete?"complete":"incomplete");
     return outcome.result;
   } catch (error) {
@@ -130,7 +134,7 @@ export async function downloadAlbum(
   if (!options.job) return withTransferJob([album],outputDir,!!options.resumeFailed,async job=>{
     const result=await downloadAlbum(album,job.state.lock.root,{...options,job});
     return {result,complete:result.failed===0};
-  },{limitBytes:limit});
+  },{limitBytes:limit,fileMode:options.fileMode});
   const {state,jobId,plans}=options.job;
   limit=options.job.limitBytes;
   const plan=plans.get(album.id);
@@ -197,6 +201,7 @@ export async function downloadAlbum(
           maxBytes: limit,
           signal: controller.signal,
           journal: state.hooks(jobId,request),
+          fileMode: options.job!.fileMode,
         });
 
         completedBytes += receipt.bytes;

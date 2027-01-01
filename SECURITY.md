@@ -39,3 +39,6 @@ npm pack --dry-run
 Use isolated synthetic data to reproduce issues. Dependency audit results depend on the current registry advisory data; do not imply a clean audit unless actually performed. Never publish a package/image or remove release gates just to test locally.
 
 This is an unofficial Immich client, not affiliated with or endorsed by the Immich project.
+
+
+The private media default is `0600`. Explicit `--file-mode 0640`/`0644` intentionally broadens access to completed new media according to the filesystem's permission and ACL rules. It does not change credentials, state, private streaming parts, directories, ownership, or existing media. Confirm the destination ACL and intended reader identities before opting in; the CLI cannot certify NAS ACL behavior.

@@ -1,3 +1,4 @@
+import { formatOutputFileMode, PRIVATE_OUTPUT_MODE, validOutputFileMode } from "./outputFileMode";
 import { promises as fs, constants, type Stats } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -72,7 +73,7 @@ export async function withReadJournal<T>(outputDir: string, fn: (context: ReadCo
       db=new DatabaseSync(pathToFileURL(file).href+"?immutable=1",{readOnly:true});
     }
     db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=1000");
-    if(db.prepare("PRAGMA application_id").get()?.application_id!==TRANSFER_JOURNAL_APPLICATION_ID || ![1,2,3].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unknown();
+    if(db.prepare("PRAGMA application_id").get()?.application_id!==TRANSFER_JOURNAL_APPLICATION_ID || ![1,2,3,4].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unknown();
     const scope=db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
     if(scope?.root!==lock.root||scope?.scope_id!==path.basename(dir))throw unknown();
     return await fn({db,lock,pendingWal,legacyLedgerPresent:await legacyLedgerPresent()});
@@ -82,11 +83,13 @@ export async function withReadJournal<T>(outputDir: string, fn: (context: ReadCo
   }
 }
 function jobFrom(db: DatabaseSync, row: Record<string,unknown>) {
+  const fileMode=row.file_mode??PRIVATE_OUTPUT_MODE;
+  if(!validOutputFileMode(fileMode))throw unknown();
   const itemRows=db.prepare("SELECT status,COUNT(*) AS n FROM items WHERE job_id=? GROUP BY status").all(String(row.id));
   const items=Object.fromEntries(itemRows.map(r=>[String(r.status),Number(r.n)]));
   return {id:String(row.id),status:row.status==="running"?"interrupted-pending-recovery":String(row.status),
     startedAt:new Date(Number(row.started_ms)).toISOString(),endedAt:row.ended_ms===null?null:new Date(Number(row.ended_ms)).toISOString(),
-    selectedAlbums:Number(row.selected_albums),planned:Number(row.planned_count),missingMembership:Number(row.missing_count),mode:row.resumed_from?"resume-job":String(row.mode),resumedFrom:row.resumed_from??null,limitBytes:row.limit_bytes??null,planVersion:row.plan_version??2,items};
+    selectedAlbums:Number(row.selected_albums),planned:Number(row.planned_count),missingMembership:Number(row.missing_count),mode:row.resumed_from?"resume-job":String(row.mode),resumedFrom:row.resumed_from??null,limitBytes:row.limit_bytes??null,planVersion:row.plan_version??2,fileMode:formatOutputFileMode(fileMode),items};
 }
 const emptyStatus = {state:"empty", connection:"not-checked", latestJob:null, jobs:0, proofs:{localOnly:0,remoteVerified:0}, unresolvedIntents:0, unresolvedItems:0, conflicts:0, blockedConflicts:0};
 function unresolvedItems(db: DatabaseSync, albumId?: string) {
@@ -193,5 +196,5 @@ export async function verifyTransferProofs(outputDir:string, albumId?:string):Pr
 export async function exactResumeSelection(outputDir:string,jobId:string){
   const plan=await withReadJournal(outputDir,({db})=>queryExactResumePlan(db,jobId));
   if(!plan)throw new AppError("Transfer job not found in this scope.","TRANSFER_JOB_NOT_FOUND");
-  return {albumIds:[...new Set(plan.items.map(item=>item.albumId))],planned:plan.items.length};
+  return {albumIds:[...new Set(plan.items.map(item=>item.albumId))],planned:plan.items.length,fileMode:plan.fileMode};
 }
