@@ -1,28 +1,37 @@
 # Usage guide
 
-This guide describes the **private, unreleased Node.js candidate**. Older published versions may use different flags. No public npm/npx release or Docker image has been approved. Use Node 24+ and npm; tested runtimes are Node 24 and 26.
+This guide targets the **2.0.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; tested runtimes are Node 24 and 26. The exact npm version must be available before registry-based npx will work. For source development, see [README](README.md).
 
-## 1. Build and choose a connection
+## 1. Choose a connection
+
+Once npm version 2.0.0 is available, use it directly without a global installation:
 
 ```sh
-npm ci --ignore-scripts
-npm run build
-node dist/main.js --help
-node dist/main.js setup
+npx --yes immich-album-downloader@2.0.0 --help
+npx --yes immich-album-downloader@2.0.0 setup
 ```
+
+The following examples use a small shell helper to avoid repeating the package version:
+
+```sh
+iad() { npx --yes immich-album-downloader@2.0.0 "$@"; }
+iad --help
+```
+
+Alternatively, run the same arguments with `node dist/main.js` after building the source locally. See [Command reference](docs/COMMANDS.md) for all flags.
 
 In a TTY (without `--json` or `--non-interactive`), setup asks for server URL, masked API key and destination, then validates before saving. Saving the credential is optional and explicitly confirmed. Without a TTY, use the scripted profile flow below. No arguments offer setup only when there is no profile; non-TTY prints help.
 
 ```sh
-node dist/main.js profile add home --base-url https://photos.example.test --output /absolute/path/downloads
-node dist/main.js profile list
-node dist/main.js profile use home
-node dist/main.js --profile home login --api-key-file /absolute/private/key --save
-node dist/main.js --profile home status --json
-node dist/main.js --profile home doctor --check-connection
+iad profile add home --base-url https://photos.example.test --output /absolute/path/downloads
+iad profile list
+iad profile use home
+iad --profile home login --api-key-file /absolute/private/key --save
+iad --profile home status --json
+iad --profile home doctor --check-connection
 ```
 
-A profile is a saved local server URL and destination, not an Immich account or a browser session. `status` reads profile metadata without network or key; `doctor --check-connection` validates the chosen server/read access. Create a least-privilege Immich API key with the necessary accessible album listing/detail, album metadata search (for paginated versions), and original download permissions. Permission labels differ by version; do not grant administrator or write permissions merely to make the downloader work.
+A profile is a saved local server URL and destination, not an Immich account or a browser session. `status` reads profile metadata without network or key; `doctor --check-connection` validates the chosen server/read access. Create a dedicated key in Immich Account Settings → API Keys. For reviewed 1.143.0 and 2.0.0 select `album.read` and `asset.download`; for reviewed 3.0.0, 3.2.0, 3.4.1, 4.0.0 and 4.0.1 additionally select `asset.read`. No `all`, administrator or write permission is needed. See [exact-tag API permission evidence](docs/IMMICH-CONTRACTS.md#api-key-permissions).
 
 ### Credential input
 
@@ -59,26 +68,27 @@ Use `doctor` to inspect resolved paths locally. A destination must be owned by t
 ## 2. Discover and download
 
 ```sh
-node dist/main.js --profile home albums --search vacation --json
-node dist/main.js --profile home download --album <album-uuid> --dry-run --non-interactive
-node dist/main.js --profile home download --album <album-uuid> --non-interactive
-node dist/main.js --profile home download --all --dry-run --non-interactive
-node dist/main.js --profile home download --only vacation --exclude memes --dry-run
-node dist/main.js --profile home download --all --concurrency 5 --max-retries 3
+iad --profile home albums --search vacation --json
+iad --profile home download --album <album-uuid> --dry-run --non-interactive
+iad --profile home download --album <album-uuid> --non-interactive
+iad --profile home download --all --dry-run --non-interactive
+iad --profile home download --only vacation --dry-run
+iad --profile home download --exclude memes --dry-run
+iad --profile home download --all --concurrency 5 --max-retries 3
 ```
 
-Use the exact ID from albums output; empty display labels can be valid, and directory identity includes the stable UUID. `--album <id...>` can select multiple IDs, `--all` chooses the accessible catalog. Name filters are for selection only. `--limit-size <mb>` accepts integers 1–100000 (MiB, 1024² bytes) and intentionally filters assets exceeding the limit. Dry-run enumerates all selected albums and reports counts, without original downloads, media or journal writes. This is not an immutable server snapshot; concurrent membership changes can cause explicit incomplete errors.
+Use the exact ID from albums output; empty display labels can be valid, and directory identity includes the stable UUID. `--album <id...>` can select multiple IDs, `--all` chooses the accessible catalog. Choose exactly one selection mode: all, explicit IDs, include-name substring, or exclude-name substring. The modes cannot be combined; filters are case-insensitive. A preview does not write media or journal state. `--limit-size <mb>` accepts integers 1–100000 (MiB, 1024² bytes) and intentionally filters assets exceeding the limit. Dry-run enumerates all selected albums and reports counts, without original downloads, media or journal writes. This is not an immutable server snapshot; concurrent membership changes can cause explicit incomplete errors.
 
 Original bytes are streamed, hashed locally and published only with exclusive no-overwrite semantics. The canonical album directory is sanitized display name + album UUID, and filename collisions receive deterministic asset-derived suffixes. `--force` cannot replace existing files, including verified originals; use a **new** destination for a fresh copy.
 
 ## 3. Resume, inspect and verify
 
 ```sh
-node dist/main.js --profile home status --transfers
-node dist/main.js --profile home history
-node dist/main.js --profile home history <job-uuid> --limit 100
-node dist/main.js --profile home resume <job-uuid> --json
-node dist/main.js --profile home verify --json
+iad --profile home status --transfers
+iad --profile home history
+iad --profile home history <job-uuid> --limit 100
+iad --profile home resume <job-uuid> --json
+iad --profile home verify --json
 ```
 
 A partial transfer exits nonzero and includes the job ID when available. `resume` re-enumerates exact unresolved members from that job, preserves the original selection policy, and refuses changed membership/path/metadata where it cannot preserve identity. A completed job with no unresolved work can be a no-op. `download --resume-failed` is the broader scoped unresolved selection, not exact job replay. Retry starts from byte zero; no byte-range resume. A cancellation can leave recovery work for the next job under the same destination lock.
@@ -90,13 +100,13 @@ History and verify are local-only and use the same profile/key/destination scope
 Never delete a conflicting original just to pass verification. Review the conflict, preserve or independently move the file if appropriate, then explicitly resume when ready. Acknowledgment releases only the journal write block; it does not erase files or adopt proof.
 
 ```sh
-node dist/main.js --profile home state conflicts
-node dist/main.js --profile home state acknowledge-conflict <intent-id>
-node dist/main.js --profile home state migrate --from /absolute/path/old-downloads.db
-node dist/main.js --profile home state imports
-node dist/main.js --profile home state backup --to /absolute/private-backups/journal.sqlite
-node dist/main.js --profile home state restore --from /absolute/private-backups/journal.sqlite
-node dist/main.js --profile home state reset
+iad --profile home state conflicts
+iad --profile home state acknowledge-conflict <intent-id>
+iad --profile home state migrate --from /absolute/path/old-downloads.db
+iad --profile home state imports
+iad --profile home state backup --to /absolute/private-backups/journal.sqlite
+iad --profile home state restore --from /absolute/private-backups/journal.sqlite
+iad --profile home state reset
 ```
 
 Preview first. Apply migration, restore, reset or acknowledgment only with the exact unchanged preview plan hash plus `--apply --yes`, and the required independent backup where applicable. Follow the explicit command examples in [Durable transfer state](docs/durable-transfer-state.md). An imported historic row reported as downloaded is not a valid proof; backup/restore/reset modify only the selected local journal, not media or profiles. Legacy unscoped database maintenance and cache/all reset remain disabled.
@@ -116,7 +126,7 @@ Add `--json --non-interactive` for machines. Successful command result is one st
 | 6 | Connection failed; check URL, trusted CA, network and timeouts |
 | 130 | Cancelled; inspect journal and resume |
 
-**Large originals/timeouts:** inspect the partial job and increase the per-original attempt timeout explicitly only if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=300000 node dist/main.js --profile home resume JOB_UUID`). The default is 180000 ms; allowed values remain 5000–600000 ms. Header/body-idle and metadata caps remain separate, and a retry starts from byte zero.
+**Large originals/timeouts:** inspect the partial job and increase the per-original attempt timeout explicitly only if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=300000 npx --yes immich-album-downloader@2.0.0 --profile home resume JOB_UUID`). The default is 180000 ms; allowed values remain 5000–600000 ms. Header/body-idle and metadata caps remain separate, and a retry starts from byte zero.
 
 **Destination busy:** wait for the existing job; do not delete the coordination file or override a lock. **State scope mismatch:** return to the original profile/key/output or use a separate destination. **Pending sidecar:** use a closed, independently checkpointed legacy DB for import; never delete SQLite journal files to force restore. **Plan changed:** preview again. **Unsupported filesystem:** choose a reliable local destination. **Unknown version or malformed upstream:** stop; do not bypass compatibility validation. **Blank album label:** use stable ID; valid empty label is allowed on reviewed tags.
 
@@ -124,6 +134,6 @@ Global `--verbose` diagnostics remain redacted but may include contextual paths;
 
 ## 5. Docker and qualification
 
-Build locally: `docker build -t immich-album-downloader:dev .` and `docker run --rm immich-album-downloader:dev --help`. The image runs as the node user with `/downloads` for media and separate directories under `/state`; mount only required owner-private data with matching runtime ownership. Do not embed real keys in command arguments or image layers. No candidate image is published.
+See [README](README.md#docker) for verified GHCR image selection and named-volume examples; build locally with `docker build -t immich-album-downloader:dev .` and `docker run --rm immich-album-downloader:dev --help`. The image runs as the node user with `/downloads` for media and separate directories under `/state`. Mount only required owner-private data with matching runtime ownership. Do not embed real keys in command arguments or image layers.
 
 Exact reviewed tag fixtures and bounded official isolated v4.0.1 lab evidence are described in [README](README.md). Actual NAS/network filesystem, Windows credentials, power-loss durability, public npm release and other real-server tags remain separate qualification work.

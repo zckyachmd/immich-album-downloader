@@ -2,7 +2,50 @@
 
 Read-only, resumable album-original downloader for Immich. Built for Node.js, with named server profiles, explicit credentials, safe local writes and a durable SQLite transfer journal.
 
-> **Private, unreleased next-generation candidate.** The local package metadata is 1.0.14; this implementation is not a published 1.0.14 release. Public npm/npx distribution and release certification remain gated. Do not install a registry version expecting these commands.
+> **Version 2.0.0 documentation.** This is a breaking Node.js rewrite of the 1.x CLI. The npm commands below target version 2.0.0 explicitly; if that version has not yet appeared in the registry, use the development instructions. Older 1.x packages do not provide these commands.
+
+## Quick Start
+
+Prerequisite: **Node.js 24 or newer**, with npm/npx. No global installation or manual clone is required for the npm version.
+
+### 1. Create an Immich API key
+
+In your Immich web app, open your user menu → **Account Settings → API Keys**, create a dedicated key and select only the permissions needed by this downloader.
+
+| Reviewed Immich version | Required API-key permissions |
+|---|---|
+| 1.143.0 or 2.0.0 | `album.read`, `asset.download` |
+| 3.0.0, 3.2.0, 3.4.1, 4.0.0 or 4.0.1 | `album.read`, `asset.read`, `asset.download` |
+
+The additional `asset.read` is needed by the paginated album-metadata search in these reviewed v3/v4 tags. Server version discovery is public; it needs no key permission. No administrator, write, delete, sharing or `all` permissions are required. The key can only access albums/assets permitted to its owning account. Keep the key private and paste it only into the masked setup prompt.
+
+See [Immich's API-key creation guide](https://api.immich.app/getting-started) and the [exact-tag permission evidence](docs/IMMICH-CONTRACTS.md#api-key-permissions).
+
+### 2. Set up a connection
+
+Run the interactive setup wizard:
+
+```sh
+npx --yes immich-album-downloader@2.0.0 setup
+```
+
+Enter a profile name (for example `home`), your Immich server URL, a masked API key and a private local download directory. The CLI validates the server and read access before optionally saving the key. It automatically negotiates an exact supported Immich API contract; no manual version selection is needed.
+
+### 3. Discover and download
+
+Discover an album and preview the selection before downloading:
+
+```sh
+npx --yes immich-album-downloader@2.0.0 --profile home doctor --check-connection
+npx --yes immich-album-downloader@2.0.0 --profile home albums
+npx --yes immich-album-downloader@2.0.0 --profile home download --all --dry-run
+npx --yes immich-album-downloader@2.0.0 --profile home download --all
+npx --yes immich-album-downloader@2.0.0 --profile home verify
+```
+
+For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. The package is resolved into npm's temporary execution cache rather than installed globally. Keep the exact version pin for reproducibility.
+
+See every command and option: `npx --yes immich-album-downloader@2.0.0 --help`, `... download --help`, or [Command reference](docs/COMMANDS.md). The [Usage guide](USAGE.md) covers explicit credential input, private certificates, resume, conflict recovery and maintenance.
 
 ## What it does
 
@@ -14,34 +57,9 @@ Read-only, resumable album-original downloader for Immich. Built for Node.js, wi
 
 ## Preview
 
-[Watch the CLI walkthrough (MP4, 42 seconds)](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) — actual synthetic fixture execution: setup, album selection, dry-run, failed transfer, exact resume and local verification. No personal media or credentials.
+[Watch the current synthetic CLI preview (MP4)](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
 
-## Quick start (local source)
-
-Requires Node.js **24+** and npm (Node 24 and 26 are tested). No Bun runtime or dependency.
-
-```sh
-npm ci --ignore-scripts
-npm run build
-node dist/main.js --help
-```
-
-For an interactive terminal, run `node dist/main.js setup` to create a profile and validate a masked API key. The no-argument CLI also offers setup when no profile exists; non-interactive use prints help instead of prompting.
-
-For automation, use an absolute private credential file or piped secret:
-
-```sh
-node dist/main.js profile add home --base-url https://photos.example.test --output /absolute/path/to/downloads
-node dist/main.js --profile home login --api-key-file /absolute/private/key --save
-node dist/main.js --profile home doctor --check-connection
-node dist/main.js --profile home albums --json
-node dist/main.js --profile home download --all --dry-run --non-interactive
-node dist/main.js --profile home download --all --non-interactive
-node dist/main.js --profile home history
-node dist/main.js --profile home verify
-```
-
-Use a verified certificate, a least-privilege API key and an owner-private local destination. Review the dry-run output before the real command; use `--album <uuid>` to restrict selection. See [Usage guide](USAGE.md) for all commands, configuration, exit codes and troubleshooting.
+The current silent preview demonstrates actual CLI output from a synthetic fixture. The English npm-version walkthrough will replace it after the release command is verified. No real hostnames, keys, private paths or media are shown.
 
 ## Compatibility and evidence
 
@@ -57,9 +75,46 @@ On the official local v4.0.1 lab, each Node runtime discovered owned/shared/empt
 
 A separate real-server v4.0.1 run completed **84 originals (616,099,645 bytes)** after deliberate cancellation and exact job resume. One large original exceeded the then-default 30-second per-attempt timeout; an exact resume with an explicit 180-second timeout completed it. Repeating the selection skipped all 84 after local verification; a read-only verify checked 84 with no missing, changed or conflicting files. The original-transfer default has since been raised to a finite 180 seconds while retaining shorter response-header, body-idle and metadata limits. The complete real-server run was not repeated after this default-only change; the explicit 180-second recovery was observed in the prior run. These are anonymized aggregate results, not a remote checksum claim, broad server/NAS certification or filesystem qualification.
 
-Latest timeout-change test evidence at source commit `de2df37`: **55 compiled suite cases + 123 source characterization cases (178 total)** passed on each Node 24/26, including default/override parity and a progressing original stream; typecheck passed on both. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
+Latest source QA at commit `b2404113`: **181 tests passed on each Node 24/26**, including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. Typecheck passed on both runtimes. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
 
-## Development and packaging
+## Docker
+
+The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. When the GHCR workflow has successfully built and published an eligible image, it provides a main image and commit-SHA tag; use a verified version or SHA for reproducible runs. If the image is not available or accessible, build locally using the Development section.
+
+```sh
+docker run --rm -it \
+  -v immich-state:/state -v immich-media:/downloads \
+  ghcr.io/zckyachmd/immich-album-downloader:main setup
+
+docker run --rm \
+  -v immich-state:/state -v immich-media:/downloads \
+  ghcr.io/zckyachmd/immich-album-downloader:main \
+  --profile home download --all --dry-run --non-interactive
+```
+
+Reuse both named volumes so configuration and durable proofs survive container replacement. Keep them private; use a protected key input instead of embedding an API key in arguments or image layers. Inspect the dry-run before the real transfer. A versioned image is only available after a corresponding verified version publication; no assumption of a `latest` tag.
+
+## Development
+
+To contribute or use a source candidate that has not been published:
+
+```sh
+git clone https://github.com/zckyachmd/immich-album-downloader.git
+cd immich-album-downloader
+npm ci --ignore-scripts
+npm run build
+node dist/main.js --help
+```
+
+For local package QA, build then create a local tarball (no registry publication):
+
+```sh
+npm pack --ignore-scripts
+# Use the exact tarball filename printed by npm.
+npx --yes --package ./immich-album-downloader-2.0.0.tgz immich-album-downloader --help
+```
+
+Run quality checks:
 
 ```sh
 npm run typecheck
@@ -67,20 +122,21 @@ npm test
 npm pack --dry-run
 ```
 
-Both suites use the Node test runner; `npm run test:node` covers compiled CLI/transfer and `npm run test:legacy` covers source characterization. Tests use isolated synthetic credentials/configuration; no external Immich login required.
+Both suites use the Node test runner; `npm run test:node` covers compiled CLI and transfer integration, `npm run test:legacy` covers source characterization. Tests use isolated synthetic credentials/configuration; no external Immich login required.
 
-The package declares the `immich-album-downloader` executable. It remains `private: true`, and prepublish is deliberately blocked. Public `npx immich-album-downloader` is **not available for this candidate**; use the locally built command above. A Dockerfile is supplied for local builds only:
+Local Docker build:
 
 ```sh
 docker build -t immich-album-downloader:dev .
 docker run --rm immich-album-downloader:dev --help
 ```
 
-Mount owner-private state and media directories when running transfers. The candidate has not published an image.
+An npm package and container image are separate delivery paths. Neither media nor the walkthrough MP4 belongs in the npm tarball. Publication is restricted to the approved, verified release workflow.
 
 ## Documentation
 
 - [Usage guide](USAGE.md) — onboarding, configuration, selection, resume and errors.
+- [Command reference](docs/COMMANDS.md) — complete commands, options and examples.
 - [Immich contracts](docs/IMMICH-CONTRACTS.md) — exact-tag API behavior and boundaries.
 - [Transfer integrity](docs/transfer-integrity.md) — no-clobber publication and local proof.
 - [Durable transfer state](docs/durable-transfer-state.md) — history, conflicts, migration, backup/restore/reset.
