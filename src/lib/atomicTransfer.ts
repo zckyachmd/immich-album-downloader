@@ -14,6 +14,16 @@ export interface TrustedDigest {
   algorithm: "sha256" | "sha1";
   hex: string;
 }
+export interface TransferIdentity { dev: number; ino: number }
+export interface TransferIntentPaths { tempPath: string; finalPath: string; parent: TransferIdentity }
+export interface TransferJournalHooks {
+  begin(paths: TransferIntentPaths): Promise<void>;
+  opened(identity: TransferIdentity): Promise<void>;
+  prepared(receipt: TransferReceipt): Promise<void>;
+  committed(): Promise<void>;
+  abandoned(): Promise<void>;
+  cleaned(): Promise<void>;
+}
 export interface TransferOptions {
   timeoutMs: number;
   idleTimeoutMs?: number;
@@ -24,6 +34,7 @@ export interface TransferOptions {
   destinationRoot?: string;
   signal?: AbortSignal;
   backoffMs?: number;
+  journal?: TransferJournalHooks;
 }
 export interface TransferReceipt {
   bytes: number;
@@ -122,6 +133,7 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
   const tempPath = path.join(parent, `.immich-${randomUUID()}.part`);
   let temp: Awaited<ReturnType<typeof fs.open>> | undefined;
   let owned: { dev: number; ino: number } | undefined;
+  let journalOpened = false, prepared = false, committed = false;
   let original: OriginalStream | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let count = 0;
@@ -149,9 +161,14 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
     if (announced !== undefined && announced > limit) throw new TransferError("Original exceeds configured size limit", "SIZE_LIMIT");
     if (announced !== undefined && announced > free) throw new TransferError("Insufficient destination free space", "DISK_BUDGET");
     checkSignal(attempt);
+    if (options.journal) {
+      await options.journal.begin({ tempPath, finalPath, parent: { dev: parentStat.dev, ino: parentStat.ino } });
+      journalOpened = true;
+    }
     temp = await fs.open(tempPath, "wx", 0o600);
     const info = await temp.stat();
     owned = { dev: info.dev, ino: info.ino };
+    await options.journal?.opened(owned);
     reader = original.body.getReader();
     while (true) {
       checkSignal(attempt);
@@ -200,6 +217,12 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
       throw new TransferError("Destination directory changed during transfer", "DESTINATION_INVALID");
     }
     checkSignal(attempt);
+    const receipt: TransferReceipt = { bytes: count, sha256, verification: options.trustedDigest ? "remote-verified" : "local-only" };
+    if (options.journal) {
+      await options.journal.prepared(receipt);
+      prepared = true;
+    }
+    checkSignal(attempt);
     try {
       // Hard-link creation is atomic and refuses an existing destination on local filesystems.
       await fs.link(tempPath, finalPath);
@@ -213,8 +236,14 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
     catch (err) {
       if (!["EINVAL", "ENOTSUP", "EBADF"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
     } finally { await dir.close(); }
-    return { bytes: count, sha256, verification: options.trustedDigest ? "remote-verified" : "local-only" };
+    await options.journal?.committed();
+    committed = true;
+    return receipt;
   } catch (err) {
+    if (prepared && !committed) {
+      if (attempt.reason instanceof CancellationError) throw attempt.reason;
+      throw new TransferError("Prepared original requires durable reconciliation before retry", "TRANSFER_RECONCILE_REQUIRED");
+    }
     if (attempt.aborted) throw attempt.reason;
     if (err instanceof AppError) throw err;
     throw new TransferError("Original transfer failed during file I/O", "FILE_IO");
@@ -230,12 +259,17 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
     }
     if (original) await settleClose(original.close());
     if (temp) await temp.close().catch(() => {});
-    if (owned) {
+    if (journalOpened && !prepared) {
+      // A failed pre-publication attempt can be retried; no successful proof exists.
+      await options.journal!.abandoned();
+    }
+    if (owned && (!prepared || committed)) {
       try {
         const currentParent = await fs.lstat(parent);
         const current = await fs.lstat(tempPath);
         if (currentParent.dev === parentStat.dev && currentParent.ino === parentStat.ino && current.dev === owned.dev && current.ino === owned.ino) {
           await fs.unlink(tempPath);
+          if (committed) await options.journal?.cleaned();
         }
       } catch {}
     }

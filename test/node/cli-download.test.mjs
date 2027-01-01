@@ -87,7 +87,7 @@ test("actual atomic transfer partial exit 5, scoped resume and local verificatio
   assert.equal(partial.code, 5, JSON.stringify(partial.data));
   assert.equal(partial.data.reasonCode, "IMMICH_INCOMPLETE");
   assert.deepEqual([partial.data.data.status, partial.data.data.planned, partial.data.data.downloaded, partial.data.data.failed], ["incomplete", 2, 1, 1]);
-  const dir = path.join(f.output, fs.readdirSync(f.output)[0]);
+  const dir = path.join(f.output, fs.readdirSync(f.output).find(name=>name!==".immich-state"));
   assert.equal(fs.readdirSync(dir).length, 1);
   f.allowSecond();
   const resumed = await f.invoke(["download", "--album", ALBUM, "--resume-failed"]);

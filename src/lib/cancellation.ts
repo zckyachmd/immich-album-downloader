@@ -49,20 +49,8 @@ export function setupSignalHandlers() {
     if (cancellationToken.isCancelled()) {
       console.error("\n\n⚠️  Force exit requested. Cleaning up...");
 
-      // Guarantee an exit even if closeDatabase() hangs.
-      const forceCode = signal === "SIGTERM" ? 143 : 130;
-      const forceExitTimer = setTimeout(() => process.exit(forceCode), 1500);
-      forceExitTimer.unref?.();
-
-      import("./db")
-        .then(({ closeDatabase }) => {
-          try {
-            closeDatabase();
-          } catch (err) {}
-        })
-        .catch(() => {})
-        .finally(() => process.exit(forceCode));
-
+      // Durable journal and SQLite OS lock recover after forced interruption.
+      process.exit(signal === "SIGTERM" ? 143 : 130);
       return;
     }
 

@@ -33,7 +33,6 @@ test("album transfer and scoped SQLite state report partial, resume and no-overw
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   let impl;
   t.after(async()=>{
-    try { if(impl) await impl.close(); } catch {}
     server.closeAllConnections?.();await new Promise(resolve=>server.close(resolve));
     for(const key of envKeys){if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];}
     await rm(root,{recursive:true,force:true});
@@ -42,7 +41,6 @@ test("album transfer and scoped SQLite state report partial, resume and no-overw
     export {downloadAlbum} from "./src/lib/download";
     export {configureStateScope} from "./src/config/runtime";
     export {configureLogging} from "./src/lib/logger";
-    export async function close() { (await import("./src/lib/db")).closeDatabase() }
   `,resolveDir:process.cwd(),loader:"ts"},bundle:true,platform:"node",target:"node24",format:"esm",write:false});
   const bundlePath=path.join(root,"bundle.mjs"); await writeFile(bundlePath,bundle.outputFiles[0].text);
   impl=await import(pathToFileURL(bundlePath).href);
@@ -56,7 +54,7 @@ test("album transfer and scoped SQLite state report partial, resume and no-overw
   const partial=await impl.downloadAlbum(album,output,{config});
   assert.deepEqual([partial.downloaded,partial.skipped,partial.failed],[1,0,1]);
   assert.equal(calls.get(first),1);assert.equal(calls.get(second),1);
-  const dir=path.join(output,(await readdir(output))[0]);
+  const dir=path.join(output,(await readdir(output)).find(name=>name!==".immich-state"));
   const prior=(await readdir(dir)).sort();assert.equal(prior.length,1);
   assert.equal(await readFile(path.join(dir,prior[0]),"utf8"),"first-media");
   allowSecond=true;
@@ -73,4 +71,7 @@ test("album transfer and scoped SQLite state report partial, resume and no-overw
   assert.deepEqual([afterForce.downloaded,afterForce.skipped,afterForce.failed,afterForce.localVerified],[0,2,0,2]);
   assert.equal(calls.get(first),1);assert.equal(calls.get(second),2);
   assert.deepEqual((await readdir(dir)).sort(),finalFiles);
+  const scopeDir=path.join(state,"downloads",(await readdir(path.join(state,"downloads")))[0]);
+  assert.ok((await stat(path.join(scopeDir,"transfer-journal.sqlite"))).isFile());
+  await assert.rejects(stat(path.join(scopeDir,"downloads.db")),error=>error.code==="ENOENT");
 });

@@ -7,8 +7,13 @@ import { AppError, CancellationError } from "./errors";
 import type { ImmichAlbum, ImmichAsset } from "./types";
 import { transferAsset } from "./transfer";
 import { TransferError } from "./atomicTransfer";
-import { albumComponent, assetComponents, inspectExisting, localProof, prepareAlbumDirectory } from "./transferPaths";
+import { albumComponent, assetComponents, inspectExisting, prepareAlbumDirectory } from "./transferPaths";
 
+import { acquireDestinationLock } from "./destinationLock";
+import { TransferState, plannedOriginal, type PlannedOriginal } from "./transferState";
+
+interface AlbumPlan { entries: { asset: ImmichAsset; request: PlannedOriginal; name: string }[]; missing: number; albumName: string }
+export interface JobScope { state: TransferState; jobId: string; plans: ReadonlyMap<string, AlbumPlan> }
 export interface DownloadOptions {
   force?: boolean;
   resumeFailed?: boolean;
@@ -18,6 +23,7 @@ export interface DownloadOptions {
   concurrencyLimit?: number;
   limitSize?: number;
   config: AppConfig;
+  job?: JobScope;
 }
 
 export interface DownloadAlbumResult {
@@ -41,6 +47,44 @@ function errorLabel(error: unknown): string {
   return error instanceof AppError ? error.code : "UNEXPECTED_TRANSFER_ERROR";
 }
 
+function makeAlbumPlan(album: ImmichAlbum, state: TransferState, resume: boolean): AlbumPlan {
+  if (!Array.isArray(album.assets)) throw new TransferError("Album membership must be enumerated before downloading", "INCOMPLETE_MEMBERSHIP");
+  const names = assetComponents(album.assets), albumName = albumComponent(album.albumName,album.id);
+  const failed = resume ? state.failed(album.id) : undefined;
+  const visible = new Set(album.assets.map(asset=>asset.id));
+  const entries = album.assets.filter(asset=>!failed || failed.has(asset.id)).map(asset=>{
+    const name=names.get(asset.id)!;
+    return {asset,name,request:plannedOriginal(album.id,asset,albumName,name)};
+  });
+  const missing = failed ? [...failed].filter(id=>!visible.has(id)).length : 0;
+  return {entries,missing,albumName};
+}
+
+/** Complete enumeration occurs before this boundary. One lock covers all selected albums. */
+export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: string, resume: boolean, execute: (job: JobScope)=>Promise<{ result: T; complete: boolean }>): Promise<T> {
+  const controller=new AbortController();
+  const unsubscribe=cancellationToken.onCancel(()=>controller.abort());
+  if(cancellationToken.isCancelled()) controller.abort();
+  let lock: Awaited<ReturnType<typeof acquireDestinationLock>> | undefined;
+  let state: TransferState | undefined;
+  let jobId: string | undefined;
+  try {
+    lock=await acquireDestinationLock(outputDir,{signal:controller.signal});
+    state=await TransferState.open(lock);
+    await state.recover();
+    cancellationToken.throwIfCancelled();
+    if(new Set(albums.map(album=>album.id)).size!==albums.length) throw new TransferError("Duplicate album selection","DUPLICATE_MEMBERSHIP");
+    const plans=new Map(albums.map(album=>[album.id,makeAlbumPlan(album,state!,resume)]));
+    jobId=await state.start([...plans.values()].flatMap(plan=>plan.entries.map(e=>e.request)),{selectedAlbums:albums.length,missing:[...plans.values()].reduce((n,p)=>n+p.missing,0),resume});
+    const outcome=await execute({state,jobId,plans});
+    await state.finish(jobId,outcome.complete?"complete":"incomplete");
+    return outcome.result;
+  } catch (error) {
+    if(state&&jobId) await state.finish(jobId,cancellationToken.isCancelled()||error instanceof CancellationError?"cancelled":"incomplete");
+    throw error;
+  } finally { unsubscribe(); try { state?.close(); } finally { lock?.release(); } }
+}
+
 export async function downloadAlbum(
   album: ImmichAlbum,
   outputDir: string,
@@ -62,28 +106,25 @@ export async function downloadAlbum(
   }
 
   // Plan across the complete membership, not just the failed subset, so retries use the same paths.
-  const names = assetComponents(album.assets);
-  const albumName = albumComponent(album.albumName, album.id);
+  assetComponents(album.assets);
   if (options.dryRun) {
     result.planned = album.assets.length;
     log(`Dry run: ${result.planned} original(s) planned; no files or state written.`);
     return result;
   }
-  const db = await import("./db");
-  let assets = album.assets;
-  if (options.resumeFailed) {
-    const failedIds = new Set(await db.getFailedAssets(album.id));
-    const visibleIds = new Set(assets.map(a => a.id));
-    for (const id of failedIds) {
-      if (!visibleIds.has(id)) result.failed++;
-    }
-    assets = assets.filter(a => failedIds.has(a.id));
-  }
-  result.planned = assets.length + result.failed;
+  if (!options.job) return withTransferJob([album],outputDir,!!options.resumeFailed,async job=>{
+    const result=await downloadAlbum(album,job.state.lock.root,{...options,job});
+    return {result,complete:result.failed===0};
+  });
+  const {state,jobId,plans}=options.job;
+  const plan=plans.get(album.id);
+  if (!plan) throw new TransferError("Album missing from durable plan","TRANSFER_STATE");
+  const assets=plan.entries;
+  result.failed=plan.missing;
+  result.planned=assets.length+result.failed;
   if (!result.planned) return result;
-
-  const dir = await prepareAlbumDirectory(outputDir, albumName);
-  const totalBytes = assets.reduce((sum, asset) => sum + (expectedSize(asset) ?? 0), 0);
+  const dir=await prepareAlbumDirectory(state.lock.root,plan.albumName);
+  const totalBytes=assets.reduce((sum,entry)=>sum+(expectedSize(entry.asset)??0),0);
   let completedBytes = 0;
   resetProgressTracking();
   const progress = () => logProgress(result.downloaded + result.skipped + result.failed, result.planned, {
@@ -102,30 +143,30 @@ export async function downloadAlbum(
   let index = 0;
   const worker = async () => {
     while (!controller.signal.aborted) {
-      const asset = assets[index++];
-      if (!asset) return;
-      const name = names.get(asset.id)!;
+      const entry = assets[index++];
+      if (!entry) return;
+      const {asset,name,request}=entry;
       const file = path.join(dir, name);
       const size = expectedSize(asset);
-      let preserveProof = false;
+
       try {
         cancellationToken.throwIfCancelled();
         if (limit !== undefined && size !== undefined && size > limit) {
+          await state.setItem(jobId,request,"filtered");
           result.skipped++; result.filtered++;
           continue;
         }
 
         const existing = await inspectExisting(file, controller.signal);
         if (existing.exists) {
-          const proof = localProof(asset, name, existing.bytes, existing.sha256);
-          const recorded = (size === undefined || size === existing.bytes) &&
-            await db.assetAlreadyDownloaded(asset.id, album.id, proof, dir);
+          const recorded = (size === undefined || size === existing.bytes) && state.matches(request,existing);
           if (recorded && !options.force) {
+            await state.setItem(jobId,request,"local_verified");
             result.skipped++; result.localVerified++;
             completedBytes += existing.bytes;
             continue;
           }
-          preserveProof = recorded;
+
           // Force is never permission to overwrite an unrelated or previously downloaded original.
           throw new TransferError(
             recorded ? "Force cannot overwrite an existing original; select a new destination" : "Existing destination is not a verified prior local download",
@@ -139,10 +180,9 @@ export async function downloadAlbum(
           expectedSize: size,
           maxBytes: limit,
           signal: controller.signal,
+          journal: state.hooks(jobId,request),
         });
-        // A remote checksum token is opaque. Local proof uses our computed SHA-256, not that token as a digest.
-        const proof = localProof(asset, name, receipt.bytes, receipt.sha256);
-        await db.markAssetAsDownloaded(asset.id, album.id, proof, dir);
+
         completedBytes += receipt.bytes;
         result.downloaded++;
       } catch (error) {
@@ -151,16 +191,14 @@ export async function downloadAlbum(
           return;
         }
         if (error instanceof TransferError && error.code === "SIZE_LIMIT") {
+          await state.setItem(jobId,request,"filtered");
           result.skipped++; result.filtered++;
           continue;
         }
         result.failed++;
         const reason = errorLabel(error);
         // If persistence fails after publish, a valid file remains on disk but the job is incomplete.
-        if (!preserveProof) {
-          try { await db.markAssetAsFailed(asset.id, album.id, reason); }
-          catch { logError("Unable to persist failed transfer state."); }
-        }
+        await state.setItem(jobId,request,"failed",reason);
         if (options.verbose || result.failed <= 10) logError(`Failed: ${name} (${reason})`);
       } finally {
         progress();

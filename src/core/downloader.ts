@@ -10,7 +10,7 @@ import { isInteractive } from "../lib/helpers";
 import { checkHealthOrThrow } from "../lib/health";
 import { log, logWarn } from "../lib/logger";
 import type { CliArgs, DownloadRunResult, ImmichAlbum } from "../lib/types";
-import type { DownloadAlbumResult } from "../lib/download";
+import { withTransferJob, type JobScope, type DownloadAlbumResult } from "../lib/download";
 import { id as checkedAlbumId } from "../immich/contracts/normalize";
 
 export let databaseLoaded = false;
@@ -196,6 +196,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     aggregate.remainingAlbums--;
     if (complete) aggregate.completedAlbums++;
   };
+  const execute = async (job?: JobScope): Promise<DownloadRunResult> => {
   for (const [i, album] of targets.entries()) {
     if (cancellationToken.isCancelled()) {
       logWarn(`\n⚠️  Download cancelled. Processed ${i}/${targets.length} album(s).`);
@@ -222,9 +223,8 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     }
 
     try {
-      databaseLoaded = true;
       const { downloadAlbum } = await import("../lib/download.js");
-      const summary: DownloadAlbumResult = await downloadAlbum(album, resolvedOutputDir, {
+      const summary: DownloadAlbumResult = await downloadAlbum(album, job?.state.lock.root ?? resolvedOutputDir, {
         force: options.force,
         resumeFailed: options["resume-failed"],
         verbose: options.verbose,
@@ -233,6 +233,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
         concurrencyLimit: concurrency,
         limitSize: options["limit-size"],
         config,
+        job,
       });
       const values = [summary?.planned, summary?.downloaded, summary?.skipped, summary?.failed, summary?.filtered, summary?.localVerified];
       if (!summary || !values.every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
@@ -266,7 +267,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
 
   if (cancellationToken.isCancelled()) {
     logWarn("\n⚠️  Download process was cancelled by user.");
-    logWarn("Verified completed files remain recorded. Re-run the same selection to continue; --resume-failed retries recorded failures only.");
+    logWarn("Verified completed files remain recorded. Re-run the same selection to continue; --resume-failed retries recorded unresolved failures or interruptions.");
     throw new CancellationError();
   }
 
@@ -278,4 +279,10 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
       : "\n✅ Selected album processing completed. Review verification levels in the transfer summary.\n"
   );
   return aggregate;
+  };
+  if(options["dry-run"]) return execute();
+  return withTransferJob(targets,resolvedOutputDir,!!options["resume-failed"],async job=>{
+    const result=await execute(job);
+    return {result,complete:result.status==="complete"};
+  });
 };
