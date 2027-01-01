@@ -33,3 +33,7 @@ coverage/
 # TypeScript/Bun generated files
 *.tsbuildinfo
 node_modules.bun
+
+# Node distribution
+dist/
+*.tgz

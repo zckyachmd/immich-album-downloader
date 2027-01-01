@@ -2,6 +2,7 @@ export interface CliArgs {
   _: (string | number)[];
   $0: string;
   all: boolean;
+  album?: string[];
   concurrency?: number;
   exclude?: string;
   "dry-run": boolean;
@@ -25,8 +26,13 @@ export interface CliArgs {
   help: boolean;
 }
 
+export type ImmichAssetType = "IMAGE" | "VIDEO" | "AUDIO" | "OTHER";
+
 export interface ImmichAsset {
   id: string;
+  type?: ImmichAssetType;
+  fileCreatedAt?: string;
+  checksumAlgorithm?: "unknown";
   originalFileName?: string;
   checksum?: string;
   exifInfo?: { fileSizeInByte?: number };
@@ -39,5 +45,24 @@ export interface ImmichAlbum {
   id: string;
   albumName: string;
   assetCount: number;
+  updatedAt?: string;
   assets?: ImmichAsset[];
+}
+
+/** Counts describe selected album memberships, not unique server assets. */
+export interface DownloadRunResult {
+  mode: "dry-run" | "download" | "resume-failed";
+  status: "planned" | "complete" | "incomplete";
+  selectedAlbums: number;
+  processedAlbums: number;
+  completedAlbums: number;
+  remainingAlbums: number;
+  membershipCount: number;
+  planned: number;
+  downloaded: number;
+  skipped: number;
+  failed: number;
+  filtered: number;
+  localVerified: number;
+  localOnlyDownloaded: number;
 }

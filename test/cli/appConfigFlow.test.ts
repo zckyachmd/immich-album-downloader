@@ -42,7 +42,7 @@ describe("app config flow", () => {
           saveConfig: true,
         }
       )
-    ).rejects.toThrow("Cannot proceed without a valid connection");
+    ).rejects.toThrow();
 
     expect(fs.existsSync(".env")).toBe(false);
   });

@@ -47,10 +47,11 @@ export function setupSignalHandlers() {
 
   const gracefulShutdown = (signal: string) => {
     if (cancellationToken.isCancelled()) {
-      console.log("\n\n⚠️  Force exit requested. Cleaning up...");
+      console.error("\n\n⚠️  Force exit requested. Cleaning up...");
 
       // Guarantee an exit even if closeDatabase() hangs.
-      const forceExitTimer = setTimeout(() => process.exit(1), 1500);
+      const forceCode = signal === "SIGTERM" ? 143 : 130;
+      const forceExitTimer = setTimeout(() => process.exit(forceCode), 1500);
       forceExitTimer.unref?.();
 
       import("./db")
@@ -60,13 +61,13 @@ export function setupSignalHandlers() {
           } catch (err) {}
         })
         .catch(() => {})
-        .finally(() => process.exit(1));
+        .finally(() => process.exit(forceCode));
 
       return;
     }
 
-    console.log(`\n\n⚠️  ${signal} received. Gracefully shutting down...`);
-    console.log("💡 Finishing current downloads, please wait...");
+    console.error(`\n\n⚠️  ${signal} received. Gracefully shutting down...`);
+    console.error("💡 Finishing current downloads, please wait...");
     cancellationToken.cancel(`Interrupted by ${signal}`);
   };
 
@@ -74,7 +75,8 @@ export function setupSignalHandlers() {
   process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   process.on("uncaughtException", (err) => {
     if (err.name === "CancellationError") return;
-    console.error("\n💥 Uncaught exception:", err);
+    console.error("Unexpected download failure.");
+    process.exitCode = 1;
     cancellationToken.cancel("Uncaught exception");
   });
 }

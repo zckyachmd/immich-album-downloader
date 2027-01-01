@@ -1,13 +1,17 @@
 import inquirer from "inquirer";
+import path from "node:path";
+import { homedir } from "node:os";
 import { writeEnvConfig } from "../cli/configFile";
-import { getAlbums, getAssetsByAlbumId } from "../lib/api";
+import { getAssetsByAlbumId } from "../lib/api";
 import { cancellationToken, setupSignalHandlers } from "../lib/cancellation";
 import type { AppConfig } from "../lib/config";
-import { CancellationError, ValidationError, toErrorMessage } from "../lib/errors";
-import { expandPath, isInteractive } from "../lib/helpers";
-import { checkHealth } from "../lib/health";
-import { log, logError, logWarn } from "../lib/logger";
-import type { CliArgs, ImmichAlbum } from "../lib/types";
+import { AppError, CancellationError, IncompleteEnumerationError, ValidationError } from "../lib/errors";
+import { isInteractive } from "../lib/helpers";
+import { checkHealthOrThrow } from "../lib/health";
+import { log, logWarn } from "../lib/logger";
+import type { CliArgs, DownloadRunResult, ImmichAlbum } from "../lib/types";
+import type { DownloadAlbumResult } from "../lib/download";
+import { id as checkedAlbumId } from "../immich/contracts/normalize";
 
 export let databaseLoaded = false;
 
@@ -21,6 +25,9 @@ export const markDatabaseLoaded = () => {
 };
 
 const validateFlags = (options: CliArgs): void => {
+  if ([options.all, Boolean(options.only), Boolean(options.exclude), Boolean(options.album?.length)].filter(Boolean).length > 1) {
+    throw new ValidationError("Choose only one album selection mode.", "album-selection");
+  }
   const limitSize = options["limit-size"];
   if (limitSize !== undefined) {
     if (isNaN(limitSize)) {
@@ -69,6 +76,15 @@ const validateFlags = (options: CliArgs): void => {
 };
 
 const selectTargets = async (options: CliArgs, albums: ImmichAlbum[]): Promise<ImmichAlbum[]> => {
+  if (options.album?.length) {
+    let ids: string[];
+    try { ids = options.album.map((value) => checkedAlbumId(value, "album ID")); }
+    catch { throw new ValidationError("Album selection requires exact Immich album UUIDs.", "album-selection"); }
+    if (new Set(ids).size !== ids.length) throw new ValidationError("Duplicate album selection.", "album-selection");
+    const byId = new Map(albums.map((album) => [album.id, album]));
+    if (ids.some((id) => !byId.has(id))) throw new ValidationError("One or more requested albums were not found.", "album-selection");
+    return ids.map((id) => byId.get(id)!);
+  }
   if (options.all || options.only) {
     if (options.all) {
       log(`🛠  --all. ${albums.length} target(s).`);
@@ -117,7 +133,7 @@ const selectTargets = async (options: CliArgs, albums: ImmichAlbum[]): Promise<I
   return selectedAlbums;
 };
 
-export const runDownloader = async (options: CliArgs, config: AppConfig): Promise<void> => {
+export const runDownloader = async (options: CliArgs, config: AppConfig): Promise<DownloadRunResult> => {
   if (options["dry-run"]) options.verbose = true;
 
   setupSignalHandlers();
@@ -127,40 +143,59 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
 
   validateFlags(options);
 
-  const resolvedOutputDir = expandPath(options.output ?? config.defaultOutput);
+  const output = options.output ?? config.defaultOutput;
+  const resolvedOutputDir = path.resolve(output === "~" ? homedir() : output.startsWith("~/") ? path.join(homedir(), output.slice(2)) : output);
   log(`📂 Output directory resolved: ${resolvedOutputDir}`, "info");
 
   log("🔍 Checking connection to Immich server...");
-  const isHealthy = await checkHealth(config);
-  if (!isHealthy) {
-    throw new ValidationError("💥 Cannot proceed without a valid connection to Immich server.");
-  }
+  const albums = await checkHealthOrThrow(config);
 
-  if (config.saveConfig) writeEnvConfig(config);
+  if (config.saveConfig && !options["dry-run"]) writeEnvConfig(config);
 
   const concurrency = options["concurrency"] ?? config.concurrency;
   const maxRetries = options["max-retries"] ?? config.maxRetries;
 
   log(`🔧 Configuration:`);
   if (options["limit-size"]) log(`-- Limit size: ${options["limit-size"]} MB`);
-  log(`-- Concurrency: ${concurrency}${options["concurrency"] ? " (CLI)" : " (from .env)"}`);
-  log(`-- Max retries: ${maxRetries}${options["max-retries"] ? " (CLI)" : " (from .env)"}`);
-  log(`-- Output directory: ${resolvedOutputDir}${options.output ? " (CLI)" : " (from .env)"}`);
-  if (options.force) log(`-- Override existing files: enabled`);
+  log(`-- Concurrency: ${concurrency}${options["concurrency"] ? " (CLI)" : " (resolved configuration)"}`);
+  log(`-- Max retries: ${maxRetries}${options["max-retries"] ? " (CLI)" : " (resolved configuration)"}`);
+  log(`-- Output directory: ${resolvedOutputDir}${options.output ? " (CLI)" : " (resolved configuration)"}`);
+  if (options.force) log("Force requests a fresh copy; protected existing originals are never overwritten. Choose a new destination.");
 
-  const albums = await getAlbums(config);
-  if (!albums.length) {
-    logWarn("🚫 No albums found.");
-    return;
-  }
+  if (!albums.length) throw new ValidationError("No albums found for this account.", "album-selection");
 
   const sortedAlbums = albums.sort((a, b) => a.albumName.localeCompare(b.albumName));
   const targets = await selectTargets(options, sortedAlbums);
-  if (!targets.length) {
-    logWarn("🚫 No album selected. Exiting.");
-    return;
+  if (!targets.length) throw new ValidationError("No albums matched the selection.", "album-selection");
+
+  // Complete every selected membership before touching any output. A partial album is not success.
+  let membershipCount = 0;
+  for (const album of targets) {
+    cancellationToken.throwIfCancelled();
+    try {
+      album.assets = await getAssetsByAlbumId(config, album.id);
+      membershipCount += album.assets.length;
+      if (membershipCount > 250_000) throw new IncompleteEnumerationError("Selected memberships exceed the job safety bound.");
+    }
+    catch (err) {
+      if (cancellationToken.isCancelled() || err instanceof CancellationError) throw new CancellationError();
+      if (err instanceof AppError) throw err;
+      throw new IncompleteEnumerationError("Selected album enumeration did not complete.");
+    }
   }
 
+  const aggregate: DownloadRunResult = {
+    mode: options["dry-run"] ? "dry-run" : options["resume-failed"] ? "resume-failed" : "download",
+    status: "incomplete", selectedAlbums: targets.length, processedAlbums: 0, completedAlbums: 0,
+    remainingAlbums: targets.length, membershipCount, planned: 0, downloaded: 0, skipped: 0,
+    failed: 0, filtered: 0, localVerified: 0, localOnlyDownloaded: 0,
+  };
+  const failIncomplete = (message: string) => new IncompleteEnumerationError(message, { ...aggregate });
+  const markProcessed = (complete: boolean) => {
+    aggregate.processedAlbums++;
+    aggregate.remainingAlbums--;
+    if (complete) aggregate.completedAlbums++;
+  };
   for (const [i, album] of targets.entries()) {
     if (cancellationToken.isCancelled()) {
       logWarn(`\n⚠️  Download cancelled. Processed ${i}/${targets.length} album(s).`);
@@ -173,46 +208,54 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
       } ${album.albumName}${options["resume-failed"] ? " (Resume)" : ""}`
     );
 
-    try {
-      const assets = await getAssetsByAlbumId(config, album.id);
-      if (!assets.length) {
-        logWarn(`🚫 Album "${album.albumName}" empty, skip.`);
-        continue;
-      }
-      album.assets = assets;
-    } catch (err) {
-      if (cancellationToken.isCancelled()) {
-        logWarn(`\n⚠️  Download cancelled while fetching album "${album.albumName}".`);
-        break;
-      }
-      logError(`💥 Failed fetch album from ${album.albumName}: ${toErrorMessage(err)}`);
+    if (options["dry-run"]) {
+      aggregate.planned += album.assets!.length;
+      markProcessed(false);
+      log(`🧪 Dry run: ${album.assets!.length} asset(s) found, no files downloaded.`);
       continue;
     }
 
-    if (options["dry-run"]) {
-      log(`🧪 Dry run: ${album.assets.length} asset(s) found, no files downloaded.`);
+    if (!album.assets?.length && !options["resume-failed"]) {
+      markProcessed(true);
+      logWarn("Album is empty, skip.");
       continue;
     }
 
     try {
       databaseLoaded = true;
       const { downloadAlbum } = await import("../lib/download.js");
-      await downloadAlbum(album, resolvedOutputDir, {
+      const summary: DownloadAlbumResult = await downloadAlbum(album, resolvedOutputDir, {
         force: options.force,
         resumeFailed: options["resume-failed"],
         verbose: options.verbose,
-        dryRun: options["dry-run"],
+        dryRun: false,
         maxRetries: maxRetries,
         concurrencyLimit: concurrency,
         limitSize: options["limit-size"],
         config,
       });
+      const values = [summary?.planned, summary?.downloaded, summary?.skipped, summary?.failed, summary?.filtered, summary?.localVerified];
+      if (!summary || !values.every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
+        || summary.planned !== summary.downloaded + summary.skipped + summary.failed
+        || summary.skipped !== summary.filtered + summary.localVerified) {
+        throw failIncomplete("Transfer summary is missing or inconsistent; completion cannot be proven.");
+      }
+      aggregate.planned += summary.planned;
+      aggregate.downloaded += summary.downloaded;
+      aggregate.skipped += summary.skipped;
+      aggregate.failed += summary.failed;
+      aggregate.filtered += summary.filtered;
+      aggregate.localVerified += summary.localVerified;
+      aggregate.localOnlyDownloaded += summary.downloaded;
+      markProcessed(summary.failed === 0);
+      if (summary.failed > 0) throw failIncomplete("Selected album transfer did not complete.");
     } catch (err) {
       if (err instanceof CancellationError || cancellationToken.isCancelled()) {
         logWarn(`\n⚠️  Download cancelled during album "${album.albumName}".`);
         break;
       }
-      throw err;
+      if (err instanceof IncompleteEnumerationError) throw err;
+      throw failIncomplete("Selected album transfer stopped before a complete result was available.");
     }
 
     if (cancellationToken.isCancelled()) {
@@ -223,30 +266,16 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
 
   if (cancellationToken.isCancelled()) {
     logWarn("\n⚠️  Download process was cancelled by user.");
-    logWarn("💡 Progress has been saved. Use --resume-failed to continue where you left off.\n");
+    logWarn("Verified completed files remain recorded. Re-run the same selection to continue; --resume-failed retries recorded failures only.");
     throw new CancellationError();
   }
 
-  if (!options["dry-run"]) {
-    try {
-      const { getDatabaseStats } = await import("../lib/db");
-      const dbStats = await getDatabaseStats();
-      log("\n📊 Overall Database Statistics:");
-      log(`   Total records: ${dbStats.total}`);
-      log(`   ✅ Downloaded: ${dbStats.downloaded}`);
-      log(`   ⏩ Skipped: ${dbStats.skipped}`);
-      log(`   ❌ Failed: ${dbStats.failed}`);
-      if (dbStats.failed > 0) {
-        log(`   💡 Use --resume-failed to retry failed downloads`);
-      }
-    } catch (err) {
-      logWarn(`⚠️  Could not retrieve database statistics: ${toErrorMessage(err)}`);
-    }
-  }
-
+  if (aggregate.remainingAlbums !== 0 || aggregate.failed !== 0) throw failIncomplete("One or more selected albums did not complete.");
+  aggregate.status = options["dry-run"] ? "planned" : "complete";
   log(
     options["dry-run"]
       ? "\n🧪 Dry run completed. No files were downloaded.\n"
-      : "\n✅ Backup completed. Please check the output directory & logs if anything went wrong.\n"
+      : "\n✅ Selected album processing completed. Review verification levels in the transfer summary.\n"
   );
+  return aggregate;
 };

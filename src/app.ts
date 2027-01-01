@@ -1,25 +1,40 @@
-import { parseArgs } from "./cli/index";
-import { handleDatabaseCommand } from "./cli/databaseCommands";
-import { databaseLoaded, loadDatabase, markDatabaseLoaded, runDownloader } from "./core/downloader";
-import { resolveConfig } from "./lib/config";
+import { ensureStateScope, resolveRuntimeConfig } from "./config/runtime";
+import { databaseLoaded, loadDatabase, runDownloader } from "./core/downloader";
+import { resolveOutputPath } from "./config/paths";
+import type { AppConfig } from "./lib/config";
+import type { CliArgs, DownloadRunResult } from "./lib/types";
 import { CancellationError, ConfigurationError, toErrorMessage, ValidationError } from "./lib/errors";
-import { logError } from "./lib/logger";
+import { configureLogging, logError } from "./lib/logger";
 
-export const run = async (argv = parseArgs()): Promise<number> => {
+export const run = async (argv?: CliArgs, resolved?: AppConfig): Promise<number> => {
+  if (!argv) throw new ConfigurationError("Explicit programmatic arguments are required.");
   if (
     argv["cleanup-db"] !== undefined ||
     argv["backup-db"] !== undefined ||
     argv["restore-db"] !== undefined ||
     argv["list-backups"]
   ) {
-    markDatabaseLoaded();
-    return await handleDatabaseCommand(argv);
+    logError("Unscoped legacy state maintenance is deferred until the verified migration phase.");
+    return 2;
   }
 
-  const config = await resolveConfig(argv);
-  await runDownloader(argv, config);
+  await executeDownload(argv, resolved);
   return 0;
 };
+
+export async function executeDownload(argv: CliArgs, resolved?: AppConfig): Promise<DownloadRunResult> {
+  if (!resolved && (argv["api-key"] || argv["save-config"] || argv["reset-config"])) {
+    throw new ConfigurationError("Legacy plaintext credential/config options are not supported.");
+  }
+  const config = resolved ?? await resolveRuntimeConfig({
+    baseUrl: argv["base-url"], output: argv.output, concurrency: argv.concurrency, maxRetries: argv["max-retries"],
+  });
+  if (resolved?.saveConfig) throw new ConfigurationError("Plaintext credential persistence is not supported.");
+  const effective = { ...config, defaultOutput: resolveOutputPath(argv.output ?? config.defaultOutput), saveConfig: false };
+  ensureStateScope(effective);
+  configureLogging({ secrets: [effective.apiKey] });
+  return runDownloader({ ...argv, output: effective.defaultOutput }, effective);
+}
 
 export const handleFatalError = async (err: unknown): Promise<number> => {
   let exitCode = 1;
@@ -32,9 +47,7 @@ export const handleFatalError = async (err: unknown): Promise<number> => {
     logError(`💥 Validation Error: ${err.message}`);
   } else if (err instanceof Error) {
     logError(`💥 Error: ${err.message}`);
-    if (process.env.NODE_ENV === "development" && err.stack) {
-      console.error(err.stack);
-    }
+
   } else {
     logError(`💥 Error: ${String(err)}`);
   }

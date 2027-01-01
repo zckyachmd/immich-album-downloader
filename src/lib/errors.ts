@@ -1,3 +1,5 @@
+import type { DownloadRunResult } from "./types";
+
 export class AppError extends Error {
   code: string;
   statusCode: number;
@@ -34,11 +36,27 @@ export class CancellationError extends AppError {
 
 export class APIError extends AppError {
   endpoint: string | null;
+  retryAfterMs?: number;
+  retryAfterInvalid: boolean;
 
-  constructor(message: string, statusCode = 500, endpoint: string | null = null) {
+  constructor(message: string, statusCode = 500, endpoint: string | null = null, retryAfterMs?: number, retryAfterInvalid = false) {
     super(message, "API_ERROR", statusCode);
     this.endpoint = endpoint;
+    this.retryAfterMs = retryAfterMs;
+    this.retryAfterInvalid = retryAfterInvalid;
   }
+}
+
+export class CompatibilityError extends AppError {
+  constructor(message: string) { super(message, "UNSUPPORTED_IMMICH_VERSION", 4); }
+}
+
+export class IncompleteEnumerationError extends AppError {
+  constructor(message: string, readonly outcome?: DownloadRunResult) { super(message, "IMMICH_INCOMPLETE", 5); }
+}
+
+export class ContractError extends AppError {
+  constructor(message: string) { super(message, "IMMICH_CONTRACT_ERROR", 5); }
 }
 
 export class NetworkError extends AppError {

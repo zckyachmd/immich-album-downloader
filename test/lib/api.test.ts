@@ -1,154 +1,251 @@
-import { afterEach, beforeEach, describe, expect, test, mock } from "bun:test";
-import fs from "fs";
-import os from "os";
-import path from "path";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import { createHash } from "node:crypto";
+import os from "node:os";
+import path from "node:path";
 import { downloadAssetById, getAlbums, getAssetsByAlbumId } from "../../src/lib/api";
 import { cancellationToken } from "../../src/lib/cancellation";
-import { APIError } from "../../src/lib/errors";
+import { rateLimiter } from "../../src/lib/rateLimiter";
+import { APIError, CompatibilityError, ContractError, IncompleteEnumerationError, NetworkError } from "../../src/lib/errors";
+import { ImmichReadClient } from "../../src/immich/client";
+import { contractManifest } from "../../src/immich/contracts/manifest";
+import { normalizeApiBase } from "../../src/immich/transport";
 
-const testConfig = {
-  apiKey: "fake-api-key-for-tests",
-  baseUrl: "https://example.com",
-  defaultOutput: "./downloads",
-  sslVerify: true,
-  concurrency: 5,
-  maxRetries: 3,
-  downloadTimeout: 30000,
-};
-
-const apiKey = testConfig.apiKey;
-const endpoints = {
-  albums: "https://example.com/api/albums",
-  album: "https://example.com/api/albums/album-1?withoutAssets=false",
-  searchMetadata: "https://example.com/api/search/metadata",
-  originalAsset: "https://example.com/api/assets/asset-1/original",
-};
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+const originalFetch = globalThis.fetch;
+const ALBUM = "11111111-1111-4111-8111-111111111111";
+const OTHER = "33333333-3333-4333-8333-333333333333";
+const ASSET = (i: number) => `22222222-2222-4222-8222-${String(i).padStart(12, "0")}`;
+const config = () => ({ apiKey: "fake-key-for-contract-tests", baseUrl: "https://example.test", defaultOutput: "./downloads", sslVerify: true, concurrency: 5, maxRetries: 0, downloadTimeout: 2000 });
+const version = (major = 4, minor = 0, patch = 1) => ({ major, minor, patch, ...(major >= 3 ? { prerelease: null } : {}), ...(major >= 4 ? { featureLevel: 1 } : {}) });
+const album = (assetCount = 1, albumId = ALBUM, updatedAt = "2025-01-01T00:00:00.000Z") => ({ id: albumId, albumName: "Synthetic album", assetCount, updatedAt });
+const asset = (i: number) => ({ id: ASSET(i), originalFileName: `fixture-${i}.jpg`, type: "IMAGE", checksum: Buffer.alloc(20, 1).toString("base64"), exifInfo: { fileSizeInByte: 4 } });
+function json(value: unknown, status = 200, headers: Record<string, string> = {}) {
+  return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
 }
-
+type Call = { url: string; init: RequestInit; path: string };
+function intercept(handler: (call: Call) => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    const call = { url, init, path: new URL(url).pathname + new URL(url).search };
+    calls.push(call);
+    return handler(call);
+  }) as typeof fetch;
+  return calls;
+}
+const readHeaders = (init: RequestInit) => new Headers(init.headers);
+async function collect(client: ImmichReadClient, id = ALBUM) {
+  const result = [];
+  for await (const item of client.listAlbumAssets(id)) result.push(item);
+  return result;
+}
+function fixture(tag: string) {
+  const file = path.join(import.meta.dir, "../contract/fixtures/immich", tag, "responses.json");
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
 beforeEach(() => {
   cancellationToken.cancelled = false;
   cancellationToken.reason = null;
   cancellationToken.listeners = [];
+  rateLimiter.reset();
 });
+afterEach(() => { globalThis.fetch = originalFetch; });
 
-afterEach(() => {
-  mock.restore();
-});
-
-describe("Immich API client", () => {
-  test("GET /api/albums uses official x-api-key auth header", async () => {
-    const albums = [
-      {
-        id: "album-1",
-        albumName: "Vacation Photos",
-        assetCount: 1,
-        assets: [],
-      },
-    ];
-    const fetchMock = mock(() => Promise.resolve(jsonResponse(albums)));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    await expect(getAlbums(testConfig)).resolves.toEqual(albums);
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe(endpoints.albums);
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({
-      "x-api-key": apiKey,
-      Accept: "application/json",
+describe("Immich strict contract adapters", () => {
+  for (const contract of contractManifest) {
+    test(`${contract.tag}: ${contract.family} membership and read-only transport`, async () => {
+      const c = config();
+      const f = fixture(contract.tag);
+      const bytes = fs.readFileSync(path.join(import.meta.dir, "../contract/fixtures/immich", contract.tag, "responses.json"));
+      expect(createHash("sha256").update(bytes).digest("hex")).toBe(contract.fixtureSha256);
+      let page = 0;
+      const calls = intercept(({ path, init }) => {
+        const headers = readHeaders(init);
+        expect(init.redirect).toBe("manual");
+        if (path === "/api/server/version") { expect(headers.has("x-api-key")).toBe(false); return json(f.version); }
+        expect(headers.get("x-api-key")).toBe(c.apiKey);
+        if (path === "/api/albums") return json(f.listing);
+        if (path === `/api/albums/${ALBUM}${contract.family === "embedded" ? "?withoutAssets=false" : ""}`) return json(f.detail);
+        if (path === "/api/search/metadata") {
+          expect(init.method).toBe("POST");
+          const body = JSON.parse(String(init.body));
+          if (contract.family === "flat-page") expect(body).toEqual({ albumIds: [ALBUM], page: page + 1, size: 1000, withExif: true });
+          else expect(body).toEqual({ filter: { albumIds: { any: [ALBUM] } }, size: 1000, withExif: true, ...(page ? { cursor: "opaque-fixture-cursor" } : {}) });
+          return json(f.pages[page++]);
+        }
+        if (path === `/api/assets/${ASSET(1)}/original`) return new Response("test", { headers: { "content-type": "application/octet-stream", "content-length": "4" } });
+        throw new Error("Unexpected fixture path");
+      });
+      expect((await getAlbums(c)).map(a => a.id)).toEqual([ALBUM]);
+      const member = await getAssetsByAlbumId(c, ALBUM);
+      expect(member.map(a => a.id)).toEqual([ASSET(1), ASSET(2)]);
+      expect(member[0]).toMatchObject({ originalFileName: "fixture-1.jpg", type: "IMAGE" });
+      const client = await ImmichReadClient.connect(c);
+      expect(client.getServerInfo().version).toBe(contract.tag);
+      const original = await client.openOriginal(ASSET(1));
+      expect(await new Response(original.body).text()).toBe("test");
+      await original.close();
+      expect(calls.every(x => new URL(x.url).origin === "https://example.test")).toBe(true);
     });
-  });
-
-  test("GET /api/albums/{id} returns official AlbumResponseDto assets", async () => {
-    const assets = [
-      {
-        id: "asset-1",
-        originalFileName: "IMG_0001.jpg",
-        checksum: Buffer.from("checksum").toString("base64"),
-        exifInfo: { fileSizeInByte: 8 },
-      },
-    ];
-    const album = {
-      id: "album-1",
-      albumName: "Vacation Photos",
-      assetCount: 1,
-      assets,
-    };
-    const fetchMock = mock(() => Promise.resolve(jsonResponse(album)));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    await expect(getAssetsByAlbumId(testConfig, "album-1")).resolves.toEqual(assets);
-
-    expect(fetchMock.mock.calls[0][0]).toBe(endpoints.album);
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({
-      Accept: "application/json",
-      "x-api-key": apiKey,
+  }
+  test("flat page ignores per-page total and completes >1000 assets only at explicit null", async () => {
+    let page = 0;
+    const calls = intercept(({ path }) => {
+      if (path.endsWith("/version")) return json(version(3, 0, 0));
+      if (path.includes("/albums/")) return json(album(1001));
+      page++;
+      const items = page === 1 ? Array.from({ length: 1000 }, (_, i) => asset(i + 1)) : [asset(1001)];
+      return json({ assets: { count: items.length, total: items.length, items, nextPage: page === 1 ? "2" : null } });
     });
+    const result = await collect(await ImmichReadClient.connect(config()));
+    expect(result.length).toBe(1001);
+    expect(result[0].checksumAlgorithm).toBe("unknown");
+    expect(calls.filter(x => x.path === "/api/search/metadata")).toHaveLength(2);
   });
-
-  test("falls back to POST /api/search/metadata when album omits assets", async () => {
-    const assets = [{ id: "asset-1", originalFileName: "IMG_0001.jpg" }];
-    const fetchMock = mock((url: string) => {
-      if (url === endpoints.album) {
-        return Promise.resolve(jsonResponse({ id: "album-1", assetCount: 1 }));
+  test("cursor preserves opaque token and >1000 memberships without page/total heuristics", async () => {
+    let page = 0;
+    intercept(({ path, init }) => {
+      if (path.endsWith("/version")) return json(version());
+      if (path.includes("/albums/")) return json(album(1001));
+      const body = JSON.parse(String(init.body));
+      expect(body.page).toBeUndefined(); expect(body.albumIds).toBeUndefined();
+      if (page === 1) expect(body.cursor).toBe("opaque_/+==?&");
+      const items = page++ === 0 ? Array.from({ length: 1000 }, (_, i) => asset(i + 1)) : [asset(1001)];
+      return json({ assets: { count: items.length, items, nextPage: null, nextCursor: page === 1 ? "opaque_/+==?&" : null } });
+    });
+    expect((await collect(await ImmichReadClient.connect(config()))).length).toBe(1001);
+  });
+  for (const bad of [
+    { count: 1, items: [asset(1)], nextPage: "1" },
+    { count: 1, items: [asset(1)] },
+    { count: 0, items: [], nextPage: "2" },
+    { count: 2, items: [asset(1)], nextPage: null },
+    { count: 1, items: [asset(1)], nextPage: null, nextCursor: "mixed" },
+  ]) {
+    test(`flat malformed continuation/count fails: ${JSON.stringify(Object.keys(bad))}/${bad.nextPage}`, async () => {
+      intercept(({ path }) => path.endsWith("/version") ? json(version(3, 0, 0)) : path.includes("/albums/") ? json(album()) : json({ assets: bad }));
+      await expect(collect(await ImmichReadClient.connect(config()))).rejects.toBeInstanceOf(IncompleteEnumerationError);
+    });
+  }
+  test("repeated cursor and duplicate continuation membership fail closed", async () => {
+    let page = 0;
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : path.includes("/albums/") ? json(album(2)) : json({ assets: { count: 1, items: [asset(++page)], nextPage: null, nextCursor: "same" } }));
+    await expect(collect(await ImmichReadClient.connect(config()))).rejects.toThrow("cursor");
+    rateLimiter.reset();
+    page = 0;
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : path.includes("/albums/") ? json(album(2)) : json({ assets: { count: 1, items: [asset(1)], nextPage: null, nextCursor: page++ === 0 ? "new" : null } }));
+    await expect(collect(await ImmichReadClient.connect(config()))).rejects.toThrow("Duplicate");
+  });
+  test("embedded missing assets is error, not search fallback", async () => {
+    const calls = intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json(album(0)));
+    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(IncompleteEnumerationError);
+    expect(calls.some(x => x.path.includes("/search/"))).toBe(false);
+  });
+  test("real empty membership is valid, mismatched detail count is incomplete", async () => {
+    intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json({ ...album(0), assets: [] }));
+    expect(await getAssetsByAlbumId(config(), ALBUM)).toEqual([]);
+    intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json({ ...album(1), assets: [] }));
+    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(IncompleteEnumerationError);
+  });
+  test("album count drift and mismatched identity are incomplete", async () => {
+    let checks = 0;
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : path.includes("/albums/") ? json(album(checks++ ? 2 : 1)) : json({ assets: { count: 1, items: [asset(1)], nextPage: null, nextCursor: null } }));
+    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(IncompleteEnumerationError);
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : json(album(1, OTHER)));
+    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toThrow("identity");
+  });
+  test("unknown/early/prerelease contracts fail before auth; no alternate endpoints", async () => {
+    for (const v of [version(1, 90, 0), version(2, 7, 0), version(5, 0, 0), { ...version(), prerelease: 1 }]) {
+      rateLimiter.reset();
+      const calls = intercept(() => json(v));
+      await expect(getAlbums(config())).rejects.toBeInstanceOf(CompatibilityError);
+      expect(calls).toHaveLength(1);
+      expect(readHeaders(calls[0].init).has("x-api-key")).toBe(false);
+    }
+  });
+  test("invalid IDs/types and malformed JSON fail strictly", async () => {
+    intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json([{ ...album(), id: "../unexpected" }]));
+    await expect(getAlbums(config())).rejects.toBeInstanceOf(ContractError);
+    intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json({ ...album(), assets: [{ ...asset(1), type: "unknown" }] }));
+    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(ContractError);
+    intercept(() => new Response("{", { headers: { "content-type": "application/json" } }));
+    await expect(getAlbums(config())).rejects.toBeInstanceOf(ContractError);
+  });
+  test("auth failures and redirects are not retried or forwarded", async () => {
+    for (const status of [401, 403, 302]) {
+      const calls = intercept(({ path }) => path.endsWith("/version") ? json(version()) : json({ message: "secret server body" }, status, { location: "https://other.test/" }));
+      await expect(getAlbums({ ...config(), maxRetries: 3 })).rejects.toBeInstanceOf(APIError);
+      expect(calls).toHaveLength(2);
+      expect(calls.every(x => new URL(x.url).origin === "https://example.test")).toBe(true);
+    }
+  });
+  test("read metadata retries only permitted transient status with bounded Retry-After", async () => {
+    let calls = 0;
+    intercept(({ path }) => {
+      if (path.endsWith("/version")) return json(version());
+      return ++calls === 1 ? json({}, 429, { "retry-after": "0" }) : json([album()]);
+    });
+    expect((await getAlbums({ ...config(), maxRetries: 1 })).length).toBe(1);
+    expect(calls).toBe(2);
+  });
+  test("original HTTP Retry-After metadata is not shortened or retried internally", async () => {
+    let originals = 0;
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : (++originals, json({}, 429, { "retry-after": "60" })));
+    const client = await ImmichReadClient.connect({ ...config(), maxRetries: 3 });
+    try { await client.openOriginal(ASSET(1)); throw new Error("expected error"); }
+    catch (err) { expect(err).toBeInstanceOf(APIError); expect((err as APIError).retryAfterMs).toBe(60_000); }
+    expect(originals).toBe(1);
+  });
+  test("profile endpoint change re-discovers version before sending credentials", async () => {
+    const c = config();
+    const calls = intercept(({ url, path, init }) => {
+      const host = new URL(url).hostname;
+      if (path.endsWith("/version")) {
+        expect(readHeaders(init).has("x-api-key")).toBe(false);
+        return json(host === "example.test" ? version() : version(2, 0, 0));
       }
-      if (url === endpoints.searchMetadata) {
-        return Promise.resolve(jsonResponse({ assets: { total: 1, count: 1, items: assets } }));
-      }
-
-      return Promise.reject(new Error(`Unexpected endpoint: ${url}`));
+      return json([album()]);
     });
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    await expect(getAssetsByAlbumId(testConfig, "album-1")).resolves.toEqual(assets);
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[1][0]).toBe(endpoints.searchMetadata);
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
-      albumIds: ["album-1"],
-      page: 1,
-      size: 1000,
-      withExif: true,
-    });
+    await getAlbums(c);
+    c.baseUrl = "https://other.test";
+    await getAlbums(c);
+    expect(calls.map(x => [new URL(x.url).hostname, x.path])).toEqual([
+      ["example.test", "/api/server/version"], ["example.test", "/api/albums"],
+      ["other.test", "/api/server/version"], ["other.test", "/api/albums"],
+    ]);
   });
-
-  test("GET /api/assets/{id}/original writes original asset bytes", async () => {
-    const bytes = new TextEncoder().encode("original");
-    const fetchMock = mock(() =>
-      Promise.resolve(
-        new Response(bytes, {
-          status: 200,
-          headers: { "content-type": "application/octet-stream" },
-        })
-      )
-    );
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "immich-api-test-"));
-    const dest = path.join(dir, "asset.bin");
-
-    await expect(downloadAssetById(testConfig, "asset-1", dest, 1)).resolves.toBe(true);
-
-    expect(fetchMock.mock.calls[0][0]).toBe(endpoints.originalAsset);
-    expect(fetchMock.mock.calls[0][1].headers).toEqual({
-      "x-api-key": apiKey,
-      Accept: "application/octet-stream",
-    });
-    expect(fs.readFileSync(dest, "utf8")).toBe("original");
-
-    fs.rmSync(dir, { recursive: true, force: true });
+  test("base URL rejects credentials, query, non-HTTP and implicit plain HTTP", () => {
+    for (const raw of ["https://user:secret@example.test", "https://example.test?key=foo", "file:///tmp", "http://localhost"]) expect(() => normalizeApiBase(raw, {})).toThrow();
+    expect(normalizeApiBase("http://localhost:2283/immich/", { IMMICH_ALLOW_INSECURE_HTTP: "true" })).toBe("http://localhost:2283/immich/api");
+    expect(normalizeApiBase("https://example.test/immich/api/")).toBe("https://example.test/immich/api");
   });
-
-  test("throws APIError for non-OK album responses", async () => {
-    globalThis.fetch = mock(() =>
-      Promise.resolve(jsonResponse({ message: "Unauthorized" }, 401))
-    ) as unknown as typeof fetch;
-
-    await expect(getAlbums(testConfig)).rejects.toThrow(APIError);
+  test("opening original never retries; representation and length checked; close safe", async () => {
+    let calls = 0;
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : (++calls, json({}, 503)));
+    const client = await ImmichReadClient.connect({ ...config(), maxRetries: 3 });
+    await expect(client.openOriginal(ASSET(1))).rejects.toBeInstanceOf(APIError);
+    expect(calls).toBe(1);
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : new Response("x", { headers: { "content-type": "text/html" } }));
+    await expect((await ImmichReadClient.connect(config())).openOriginal(ASSET(1))).rejects.toBeInstanceOf(ContractError);
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : new Response("abc", { headers: { "content-type": "application/octet-stream", "content-length": "4" } }));
+    const stream = await (await ImmichReadClient.connect(config())).openOriginal(ASSET(1));
+    await expect(new Response(stream.body).text()).rejects.toBeInstanceOf(ContractError);
+    await stream.close();
+  });
+  test("stalled metadata body hits deadline and is not retried", async () => {
+    let calls = 0;
+    intercept(() => {
+      calls++;
+      return new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }), { headers: { "content-type": "application/json" } });
+    });
+    await expect(ImmichReadClient.connect({ ...config(), maxRetries: 3, downloadTimeout: 20 })).rejects.toBeInstanceOf(NetworkError);
+    expect(calls).toBe(1);
+  });
+  test("legacy original writer facade returns true for compatibility (P2 replacement required)", async () => {
+    intercept(({ path }) => path.endsWith("/version") ? json(version()) : new Response("test", { headers: { "content-type": "application/octet-stream", "content-length": "4" } }));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "immich-p1-"));
+    const dest = path.join(dir, "fixture.bin");
+    try { expect(await downloadAssetById(config(), ASSET(1), dest, 1)).toBe(true); expect(fs.readFileSync(dest, "utf8")).toBe("test"); }
+    finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

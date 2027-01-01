@@ -1,0 +1,294 @@
+import { Command, CommanderError } from "commander";
+import { confirm, intro, isCancel, outro, password, text } from "@clack/prompts";
+import path from "node:path";
+import { checkHealthOrThrow } from "../lib/health";
+import { getAlbums } from "../lib/api";
+import { CancellationError, ConfigurationError, IncompleteEnumerationError, getErrorCode } from "../lib/errors";
+import { configureLogging, redactActiveSecrets } from "../lib/logger";
+import { resolveAppPaths, resolveOutputPath } from "../config/paths";
+import { normalizeBaseUrl, ProfileStore, validateApiKey, type Profile } from "../config/profiles";
+import { explicitCredential, type CredentialOptions } from "../config/credentials";
+import { resolveRuntimeConfig, type RuntimeOptions } from "../config/runtime";
+import { executeDownload } from "../app";
+import type { AppConfig } from "../lib/config";
+import type { CliArgs } from "../lib/types";
+
+declare const __APP_VERSION__: string;
+interface GlobalOptions {
+  profile?: string;
+  json?: boolean;
+  interactive: boolean;
+  color: boolean;
+  verbose?: boolean;
+}
+
+const interactive = (opts: GlobalOptions) => opts.interactive && !opts.json &&
+  Boolean(process.stdin.isTTY && process.stdout.isTTY && !process.env.CI);
+const globalOptions = (cmd: Command) => cmd.optsWithGlobals<GlobalOptions>();
+const allOptions = <T extends object>(cmd: Command) => cmd.optsWithGlobals<GlobalOptions & T>();
+const defaultOutput = () => path.resolve("./downloads");
+
+function publicProfile(store: ProfileStore, p: Profile) {
+  return { id: p.id, name: p.name, baseUrl: p.baseUrl, output: p.output, credentialStored: store.hasCredential(p), connection: "not-checked" };
+}
+
+// Only bounded, non-secret failure descriptors reach the command line. Detailed
+// transport messages remain redacted by the logging boundary.
+export function exitFor(error: unknown): number {
+  if (error instanceof CancellationError) return 130;
+  if (error instanceof ConfigurationError || getErrorCode(error) === "VALIDATION_ERROR" || error instanceof CommanderError) return 2;
+  const code = getErrorCode(error);
+  if (code === "UNSUPPORTED_IMMICH_VERSION") return 4;
+  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR") return 5;
+  if (code === "NETWORK_ERROR") return 6;
+  if (code === "API_ERROR") {
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status === 401 || status === 403) return 3;
+  }
+  return 1;
+}
+
+function labelFor(code: number): string {
+  return ({ 1: "Operation failed.", 2: "Invalid configuration or command.", 3: "Access denied; check API key permissions.", 4: "Immich version or contract is unsupported.", 5: "Download incomplete or integrity check failed.", 6: "Connection failed.", 130: "Operation cancelled." } as Record<number, string>)[code] ?? "Operation failed.";
+}
+
+function safeResult(data: unknown): unknown {
+  if (typeof data === "string") return redactActiveSecrets(data);
+  if (Array.isArray(data)) return data.map(safeResult);
+  if (data && typeof data === "object") return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, safeResult(value)]));
+  return data;
+}
+
+function result(command: string, data: unknown, json: boolean): void {
+  data = safeResult(data);
+  if (json) console.log(JSON.stringify({ schemaVersion: 1, command, status: "success", data }));
+  else if (Array.isArray(data)) {
+    if (data.length === 0) console.log("No records.");
+    else data.forEach((entry) => console.log(JSON.stringify(entry)));
+  } else if (data !== undefined) console.log(typeof data === "string" ? data : JSON.stringify(data, null, 2));
+}
+
+function fail(command: string, error: unknown, json: boolean): number {
+  const code = exitFor(error);
+  // ConfigurationError messages are generated locally without credential values.
+  const message = redactActiveSecrets(error instanceof ConfigurationError ? error.message : labelFor(code));
+  const rawReason = getErrorCode(error);
+  const reasonCode = rawReason && /^[A-Z0-9_]{1,64}$/.test(rawReason) ? rawReason : code === 2 ? "INVALID_COMMAND" : "UNEXPECTED_ERROR";
+  if (json) console.log(JSON.stringify({ schemaVersion: 1, command, status: "error", code, reasonCode, message, ...(error instanceof IncompleteEnumerationError && error.outcome ? { data: error.outcome } : {}) }));
+  else console.error(message);
+  return code;
+}
+
+function cancelAware(value: string | symbol): string;
+function cancelAware(value: boolean | symbol): boolean;
+function cancelAware(value: string | boolean | symbol): string | boolean {
+  if (isCancel(value) || typeof value === "symbol") throw new CancellationError();
+  return value;
+}
+
+function selected(store: ProfileStore, opts: GlobalOptions): Profile {
+  const profile = store.selected(opts.profile);
+  if (!profile) throw new ConfigurationError("No selected profile. Use profile add or setup.");
+  return profile;
+}
+
+function requireYes(yes: boolean | undefined): void {
+  if (!yes) throw new ConfigurationError("Explicit --yes is required. This changes local saved configuration only; media and download state are preserved.");
+}
+
+function baseCommand(cmd: Command): Command {
+  return cmd.option("--api-key-file <absolute-path>", "read API key from a private file")
+    .option("--api-key-stdin", "read API key from standard input")
+    .option("--base-url <url>", "explicit server URL")
+    .option("--ephemeral", "do not use a saved profile")
+    .option("--output <path>", "media destination");
+}
+
+interface DownloadOptions extends RuntimeOptions {
+  all?: boolean; album?: string[]; only?: string; exclude?: string;
+  dryRun?: boolean; limitSize?: number; force?: boolean; resumeFailed?: boolean;
+}
+
+function downloadArgs(o: GlobalOptions & DownloadOptions): CliArgs {
+  const args = {
+    _: [], $0: "immich-album-downloader", all: Boolean(o.all), album: o.album,
+    concurrency: o.concurrency, exclude: o.exclude, "dry-run": Boolean(o.dryRun),
+    "limit-size": o.limitSize, "max-retries": o.maxRetries, only: o.only,
+    output: o.output, interactive: interactive(o), "reset-config": false,
+    "save-config": false, force: Boolean(o.force), "resume-failed": Boolean(o.resumeFailed),
+    verbose: Boolean(o.verbose), "cleanup-db-all": false, "list-backups": false, help: false,
+  };
+  return args;
+}
+
+function positive(raw: string): number {
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new ConfigurationError("Expected an integer.");
+  return Number(raw);
+}
+
+async function maskedKey(opts: GlobalOptions & CredentialOptions): Promise<string> {
+  const supplied = await explicitCredential(opts);
+  if (supplied) return supplied;
+  if (!interactive(opts)) throw new ConfigurationError("Supply a key via private file, environment or standard input.");
+  return validateApiKey(cancelAware(await password({ message: "Immich API key" })));
+}
+
+async function validateConnection(config: AppConfig): Promise<void> {
+  configureLogging({ secrets: [config.apiKey] });
+  await checkHealthOrThrow(config);
+}
+
+async function setupWizard(store: ProfileStore, opts: GlobalOptions): Promise<void> {
+  if (!interactive(opts)) throw new ConfigurationError("Setup requires a terminal. Use profile add and login in scripts.");
+  intro("Immich Album Downloader");
+  const name = cancelAware(await text({ message: "Profile name", placeholder: "home" }));
+  const baseUrl = normalizeBaseUrl(cancelAware(await text({ message: "Immich server URL", placeholder: "https://photos.example.test" })));
+  const key = validateApiKey(cancelAware(await password({ message: "Immich API key" })));
+  const output = resolveOutputPath(cancelAware(await text({ message: "Download destination", initialValue: defaultOutput() })));
+  if (new URL(baseUrl).protocol === "http:" && process.env.IMMICH_ALLOW_INSECURE_HTTP !== "true") throw new ConfigurationError("HTTPS is required unless explicitly configured for local HTTP.");
+  await validateConnection({ apiKey: key, baseUrl, defaultOutput: output, sslVerify: true, maxRetries: 3, concurrency: 5, downloadTimeout: 30000 });
+  const save = cancelAware(await confirm({ message: "Save the API key in a private local file? (not encrypted)", initialValue: false }));
+  if (!cancelAware(await confirm({ message: "Create this profile?", initialValue: true }))) throw new CancellationError();
+  store.add(name, baseUrl, output, save ? key : undefined);
+  outro("Profile created.");
+}
+
+export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
+  const json = raw.includes("--json");
+  const denied = raw.some(arg => /^--(?:api-key|save-config|reset-config|backup-db|restore-db|cleanup-db|cleanup-db-all|list-backups)(?:=|$)/.test(arg));
+  if (denied) return fail("arguments", new ConfigurationError("Unsafe legacy credential/config/state option is not available. Use profile, login, logout and reset. State maintenance requires the verified migration phase."), json);
+  const store = new ProfileStore();
+  let command = "help";
+  let completed = false;
+  configureLogging({ machine: json, secrets: [] });
+  const program = new Command()
+    .name("immich-album-downloader")
+    .description("Read-only Immich album downloader")
+    .version(__APP_VERSION__)
+    .option("--profile <name>", "select a saved profile")
+    .option("--json", "structured command result")
+    .option("--non-interactive", "disable prompts")
+    .option("--no-interactive", "disable prompts (legacy alias)")
+    .option("--no-color", "plain text output")
+    .option("-v, --verbose", "verbose diagnostics")
+    .exitOverride()
+    .configureOutput({ writeErr: () => {} });
+  // Commander treats --non-interactive as an independently named option; map it
+  // at the argument boundary so both historical and canonical spellings agree.
+  const argv = raw.map(arg => arg === "--non-interactive" ? "--no-interactive" : arg);
+  if (raw.includes("--no-color")) process.env.NO_COLOR = "1";
+
+  const execute = (name: string, handler: () => Promise<unknown> | unknown) => async () => {
+    command = name;
+    const data = await handler();
+    result(name, data, json);
+    completed = true;
+  };
+  const profiles = program.command("profile").description("Manage saved server connections");
+  profiles.command("list").action(execute("profile list", () => {
+    const doc = store.read();
+    return doc.profiles.map(p => ({ ...publicProfile(store, p), active: p.id === doc.active }));
+  }));
+  profiles.command("add <name>").requiredOption("--base-url <url>").option("--output <path>")
+    .action(async (name: string, opts: { baseUrl: string; output?: string }) => execute("profile add", () => publicProfile(store, store.add(name, opts.baseUrl, opts.output ?? defaultOutput())))());
+  profiles.command("use <name>").action(async (name: string) => execute("profile use", () => publicProfile(store, store.use(name)))());
+  profiles.command("edit <name>").option("--base-url <url>").option("--output <path>")
+    .action(async (name: string, opts: { baseUrl?: string; output?: string }) => execute("profile edit", () => {
+      if (!opts.baseUrl && !opts.output) throw new ConfigurationError("Provide --base-url or --output.");
+      return publicProfile(store, store.edit(name, opts));
+    })());
+  profiles.command("remove <name>").option("--yes", "confirm local profile and credential removal")
+    .action(async (name: string, opts: { yes?: boolean }) => execute("profile remove", () => {
+      requireYes(opts.yes); store.remove(name); return "Profile and its saved credential removed. Downloaded media and state preserved.";
+    })());
+
+  program.command("setup").action(async (_opts, cmd) => {
+    command = "setup";
+    await setupWizard(store, globalOptions(cmd)); completed = true;
+  });
+  const login = program.command("login").description("Validate and save a local profile API key")
+    .option("--api-key-file <absolute-path>").option("--api-key-stdin").option("--save", "explicitly allow writing the private credential");
+  login.action(async (_opts, cmd) => execute("login", async () => {
+    const opts = allOptions<CredentialOptions & { save?: boolean }>(cmd);
+    if (!opts.save) throw new ConfigurationError("Use --save to explicitly allow writing a private credential.");
+    const profile = selected(store, opts);
+    if (process.env.IMMICH_BASE_URL && normalizeBaseUrl(process.env.IMMICH_BASE_URL) !== profile.baseUrl) throw new ConfigurationError("Environment server URL does not match the selected profile.");
+    const key = await maskedKey(opts);
+    if (new URL(profile.baseUrl).protocol === "http:" && process.env.IMMICH_ALLOW_INSECURE_HTTP !== "true") throw new ConfigurationError("HTTPS is required unless explicitly configured for local HTTP.");
+    await validateConnection({ apiKey: key, baseUrl: profile.baseUrl, defaultOutput: profile.output, sslVerify: true, maxRetries: 3, concurrency: 5, downloadTimeout: 30000 });
+    store.setCredential(profile, key);
+    return "Connection validated; local credential saved.";
+  })());
+  program.command("logout").action(async (_opts, cmd) => execute("logout", () => {
+    store.logout(selected(store, globalOptions(cmd))); return "Saved credential removed. Profile, state and media preserved.";
+  })());
+  program.command("status").description("Show local profile status; no network")
+    .action(async (_opts, cmd) => execute("status", () => publicProfile(store, selected(store, globalOptions(cmd))))());
+  baseCommand(program.command("doctor").description("Check runtime, paths and optionally server connection"))
+    .option("--check-connection").action(async (_opts, cmd) => execute("doctor", async () => {
+      const opts = allOptions<RuntimeOptions & { checkConnection?: boolean }>(cmd);
+      const paths = resolveAppPaths();
+      const info = { node: process.version, paths, profile: store.selected(opts.profile)?.name ?? null, connection: "not-checked" };
+      if (opts.checkConnection) {
+        const configuration = await resolveRuntimeConfig(opts, store);
+        await validateConnection(configuration);
+        info.connection = "validated";
+      }
+      return info;
+    })());
+  baseCommand(program.command("albums").description("List accessible albums"))
+    .option("--search <text>").action(async (_opts, cmd) => execute("albums", async () => {
+      const opts = allOptions<RuntimeOptions & { search?: string }>(cmd);
+      const config = await resolveRuntimeConfig(opts, store);
+      configureLogging({ secrets: [config.apiKey] });
+      const albums = await getAlbums(config);
+      return albums.filter(a => !opts.search || a.albumName.toLowerCase().includes(opts.search.toLowerCase()))
+        .map(a => ({ id: a.id, name: a.albumName, assetCount: a.assetCount }));
+    })());
+  baseCommand(program.command("download").description("Download explicitly selected albums"))
+    .option("-a, --all").option("--album <id...>").option("--only <name>").option("-e, --exclude <name>")
+    .option("-d, --dry-run").option("-c, --concurrency <n>", "", positive).option("-r, --max-retries <n>", "", positive)
+    .option("-l, --limit-size <mb>", "", positive).option("-f, --force").option("-R, --resume-failed")
+    .action(async (_opts, cmd) => execute("download", async () => {
+      const opts = allOptions<DownloadOptions>(cmd);
+      if (!interactive(opts) && !opts.all && !opts.album?.length && !opts.only && !opts.exclude) throw new ConfigurationError("Choose --all or --album <id> for unattended download.");
+      const config = await resolveRuntimeConfig(opts, store);
+      configureLogging({ secrets: [config.apiKey] });
+      return executeDownload(downloadArgs({ ...opts, output: config.defaultOutput }), config);
+    })());
+  program.command("reset <scope>").option("--yes").action(async (scope: string, _opts, cmd) => execute("reset", () => {
+    if (scope !== "config") throw new ConfigurationError("State/cache/all reset is deferred until the verified job-state migration. No files changed.");
+    const opts = allOptions<{ yes?: boolean }>(cmd);
+    requireYes(opts.yes);
+    store.remove(selected(store, opts).name);
+    return "Selected configuration and credential removed. Media and download state preserved.";
+  })());
+
+  try {
+    if (!argv.length) {
+      if (process.stdin.isTTY && process.stdout.isTTY && !process.env.CI) {
+        const profile = store.selected();
+        if (!profile) { await setupWizard(store, { interactive: true, color: true }); return 0; }
+        program.outputHelp();
+        return 0;
+      }
+      program.outputHelp();
+      return 0;
+    }
+    const legacyFlags = ["--all", "-a", "--only", "--exclude", "-e", "--dry-run", "-d", "--resume-failed", "-R"];
+    const explicit = ["profile", "setup", "login", "logout", "status", "doctor", "albums", "download", "reset"];
+    const input = argv[0].startsWith("-") && argv.some(a => legacyFlags.includes(a)) && !argv.some(a => explicit.includes(a))
+      ? ["download", ...argv] : argv;
+    await program.parseAsync(input, { from: "user" });
+    if (!completed) {
+      if (json) return fail(command, new ConfigurationError("Select an explicit command."), json);
+      program.outputHelp();
+    }
+    return 0;
+  } catch (error) {
+    if (error instanceof CommanderError && error.exitCode === 0) return 0;
+    return fail(command, error, json);
+  } finally {
+    configureLogging({ machine: false, secrets: [] });
+  }
+}

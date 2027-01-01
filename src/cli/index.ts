@@ -10,7 +10,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Read version from package.json
-const packageJson = JSON.parse(readFileSync(join(__dirname, "../../package.json"), "utf-8"));
+declare const __APP_VERSION__: string;
+const packageVersion = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : JSON.parse(readFileSync(join(__dirname, "../../package.json"), "utf-8")).version;
 
 const brand = [
   "  ██╗███╗   ███╗███╗   ███╗██╗ ██████╗██╗  ██╗",
@@ -30,7 +31,7 @@ export const parseArgs = (): CliArgs => {
     .options(commonOptions)
     .strict()
     .help("help")
-    .version(packageJson.version)
+    .version(packageVersion)
     .alias("V", "version")
     .wrap(null)
     .parseSync() as unknown as CliArgs;

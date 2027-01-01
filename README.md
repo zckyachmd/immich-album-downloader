@@ -1,3 +1,5 @@
+> **Unreleased next-generation candidate (Node 24+).** This branch is not published; support certification is pending. It introduces local connection profiles, protected credential input and a Node-native npm build. Legacy Bun flags/config and state maintenance are not all available during the staged migration. Do not treat these notes as a released compatibility claim.
+
 # 📸 Immich Album Downloader
 
 **Your one-stop CLI tool for backing up Immich albums like a pro.**

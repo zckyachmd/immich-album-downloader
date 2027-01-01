@@ -1,3 +1,5 @@
+> **Unreleased candidate:** Existing 1.x examples below are historical. See “Unreleased Node 24+ profile foundation” at the end for the current staged CLI.
+
 # 📖 Usage Guide
 
 Complete guide to using Immich Album Downloader.
@@ -388,3 +390,27 @@ IMMICH_SSL_VERIFY=false
 - Downloaded files maintain the Immich album folder structure
 - Files are verified with checksums before being marked as downloaded
 - Failed downloads can be resumed with `--resume-failed`
+
+## Unreleased Node 24+ profile foundation
+
+Node 24 LTS is the supported target floor and Node 26 LTS is recommended (runtime certification pending). This branch is private/release-gated. Build locally with `npm ci --ignore-scripts && npm run build`, then invoke `node dist/main.js`.
+
+```sh
+node dist/main.js --help
+node dist/main.js profile add home --base-url https://photos.example.test --output /path/to/output
+# Explicitly validate then store a key, via a private absolute-path file.
+node dist/main.js --profile home login --api-key-file /path/to/private.key --save
+node dist/main.js --profile home status --json
+node dist/main.js --profile home doctor --check-connection
+node dist/main.js --profile home albums --search family --json
+node dist/main.js --profile home download --all --dry-run --non-interactive
+node dist/main.js --profile home logout
+```
+
+- No-argument TTY without a profile starts setup; nonTTY prints help instead of prompting.
+- Saved credential files are permission-protected, not encrypted. Windows persistent file storage is refused pending verified ACL support; use explicit session/environment input.
+- Raw `--api-key`, implicit CWD `.env`, unsafe legacy save/reset flags and unscoped 1.x database maintenance flags are not accepted by the new entrypoint. Use exactly one input: protected `--api-key-file`, `--api-key-stdin` (piped), `IMMICH_API_KEY_FILE`, `IMMICH_API_KEY`, or the saved profile. `login --save` and `setup` require successful read-only validation. Keys do not appear in profile metadata.
+- `--ephemeral --base-url <url>` explicitly bypasses a saved profile and requires explicit credentials. Stored credentials cannot be reused after an origin changes; logout first.
+- HTTP requires explicit `IMMICH_ALLOW_INSECURE_HTTP=true`; TLS verification cannot be disabled in the Node CLI. Profile paths: Linux XDG, macOS Application Support, Windows AppData; absolute separate overrides `IMMICH_CONFIG_DIR`, `IMMICH_STATE_DIR`, `IMMICH_CACHE_DIR`.
+- New download tracking is scoped to the connection/credential/destination and never imports or alters old `data/downloads.db` implicitly. Old database backup/import, new job history/verify/resume, full TUI, and state/cache/all reset belong to subsequent phases. `reset config --yes` removes only selected profile/config and its stored credential, not media/state. Profile removal requires `--yes`; a stale configuration lock after an interrupted process must be reviewed before removal.
+- JSON output for download, dry-run and legacy failed-asset resume is supported in this integrated fixture-tested candidate. The single stdout envelope includes a typed result (planned/downloaded/skipped/failed, filtered and local-only verification; partial outcome when available); progress and diagnostics go to stderr. It is not yet an independent durable job-history API. Force never overwrites existing originals; choose a new destination. Re-run the same selection after cancellation; the transitional --resume-failed option only retries recorded failed assets.

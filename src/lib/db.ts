@@ -1,17 +1,18 @@
 import fs from "fs";
 import path from "path";
-import { Database } from "bun:sqlite";
-import { expandPath } from "./helpers";
+import { DatabaseSync as Database } from "node:sqlite";
+import { runtimeStateDirectory } from "../config/runtime";
+import { ensurePrivateDirectory } from "../config/privateFiles";
 import { DatabaseError, toErrorMessage } from "./errors";
 import { logError, logWarn } from "./logger";
 
-const dbDir = expandPath("data");
+const dbDir = runtimeStateDirectory();
 const dbPath = path.join(dbDir, "downloads.db");
 
 // Initialize database directory
-if (!fs.existsSync(dbDir)) {
+{
   try {
-    fs.mkdirSync(dbDir, { recursive: true, mode: 0o700 }); // drwx------
+    ensurePrivateDirectory(dbDir);
   } catch (err) {
     throw new DatabaseError(`Failed to create database directory: ${toErrorMessage(err)}`, "init");
   }
@@ -21,8 +22,8 @@ if (!fs.existsSync(dbDir)) {
 let db: Database | null;
 try {
   db = new Database(dbPath);
-  db.run("PRAGMA journal_mode = WAL");
-  db.run("PRAGMA foreign_keys = ON"); // Enable foreign key constraints
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA foreign_keys = ON"); // Enable foreign key constraints
 
   // Set secure permissions on database file (rw-------)
   try {
@@ -49,15 +50,16 @@ try {
   const existingPk = db
     .prepare("PRAGMA table_info(downloads)")
     .all()
-    .filter((col) => (col as TableInfoRow).pk > 0) as TableInfoRow[];
+    .filter((col) => typeof col.pk === "number" && col.pk > 0)
+    .map(col => ({ pk: Number(col.pk), name: String(col.name) } satisfies TableInfoRow));
   const needsMigration =
     existingPk.length > 0 && !(existingPk.length === 2 && existingPk.some((c) => c.name === "album_id"));
 
   if (needsMigration) {
-    db.run("BEGIN TRANSACTION");
+    db.exec("BEGIN TRANSACTION");
     try {
-      db.run("ALTER TABLE downloads RENAME TO downloads_old_pk_migration");
-      db.run(`
+      db.exec("ALTER TABLE downloads RENAME TO downloads_old_pk_migration");
+      db.exec(`
         CREATE TABLE downloads (
           asset_id TEXT NOT NULL,
           album_id TEXT NOT NULL,
@@ -69,19 +71,19 @@ try {
           PRIMARY KEY (asset_id, album_id)
         )
       `);
-      db.run(`
+      db.exec(`
         INSERT INTO downloads (asset_id, album_id, status, checksum, target_dir, downloaded_at, error_message)
         SELECT asset_id, album_id, status, checksum, target_dir, downloaded_at, error_message
         FROM downloads_old_pk_migration
       `);
-      db.run("DROP TABLE downloads_old_pk_migration");
-      db.run("COMMIT");
+      db.exec("DROP TABLE downloads_old_pk_migration");
+      db.exec("COMMIT");
     } catch (migrationErr) {
-      db.run("ROLLBACK");
+      db.exec("ROLLBACK");
       throw migrationErr;
     }
   } else {
-    db.run(`
+    db.exec(`
       CREATE TABLE IF NOT EXISTS downloads (
         asset_id TEXT NOT NULL,
         album_id TEXT NOT NULL,
@@ -96,12 +98,12 @@ try {
   }
 
   // Create index for faster queries
-  db.run(`
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_album_status
     ON downloads(album_id, status)
   `);
 
-  db.run(`
+  db.exec(`
     CREATE INDEX IF NOT EXISTS idx_status
     ON downloads(status)
   `);
@@ -348,7 +350,7 @@ export async function cleanupDatabase(options: CleanupOptions = {}): Promise<Cle
            AND downloaded_at < ?`
         );
         const result = stmt.run(albumId, cutoffDateStr);
-        deletedCount = result.changes;
+        deletedCount = Number(result.changes);
       } else {
         const stmt = db.prepare(
           `DELETE FROM downloads
@@ -356,7 +358,7 @@ export async function cleanupDatabase(options: CleanupOptions = {}): Promise<Cle
            AND downloaded_at < ?`
         );
         const result = stmt.run(cutoffDateStr);
-        deletedCount = result.changes;
+        deletedCount = Number(result.changes);
       }
     } else {
       // Delete all records older than cutoff date
@@ -367,20 +369,20 @@ export async function cleanupDatabase(options: CleanupOptions = {}): Promise<Cle
            AND downloaded_at < ?`
         );
         const result = stmt.run(albumId, cutoffDateStr);
-        deletedCount = result.changes;
+        deletedCount = Number(result.changes);
       } else {
         const stmt = db.prepare(
           `DELETE FROM downloads
            WHERE downloaded_at < ?`
         );
         const result = stmt.run(cutoffDateStr);
-        deletedCount = result.changes;
+        deletedCount = Number(result.changes);
       }
     }
 
     // Vacuum database to reclaim space
     if (deletedCount > 0) {
-      db.run("VACUUM");
+      db.exec("VACUUM");
     }
 
     return {
@@ -526,8 +528,8 @@ export async function restoreDatabase(backupPath: string, createBackup = true): 
 
     // Reopen database connection
     db = new Database(dbPath);
-    db.run("PRAGMA journal_mode = WAL");
-    db.run("PRAGMA foreign_keys = ON");
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA foreign_keys = ON");
 
     return preRestoreBackup;
   } catch (err) {
@@ -535,8 +537,8 @@ export async function restoreDatabase(backupPath: string, createBackup = true): 
     if (!db) {
       try {
         db = new Database(dbPath);
-        db.run("PRAGMA journal_mode = WAL");
-        db.run("PRAGMA foreign_keys = ON");
+        db.exec("PRAGMA journal_mode = WAL");
+        db.exec("PRAGMA foreign_keys = ON");
       } catch {
         // Ignore reopen errors
       }

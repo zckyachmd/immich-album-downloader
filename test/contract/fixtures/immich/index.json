@@ -1,0 +1,44 @@
+{
+  "v1.143.0": {
+    "family": "embedded",
+    "fixture": "./v1.143.0/responses.json",
+    "sha256": "7951cb607f3b291fd15497ae416747068d1124a0fff8bc9544a2ed143dd0adca",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  },
+  "v2.0.0": {
+    "family": "embedded",
+    "fixture": "./v2.0.0/responses.json",
+    "sha256": "1543c84ea1927326636aea27760e2e0a53ebdeabe4684c1a0f4f775d6f29bda3",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  },
+  "v3.0.0": {
+    "family": "flat-page",
+    "fixture": "./v3.0.0/responses.json",
+    "sha256": "491cb6971d2a62a2f8bdb966ef12dd3bd8a02dbddc1fa4c60a16385a427c6bb1",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  },
+  "v3.2.0": {
+    "family": "nested-cursor",
+    "fixture": "./v3.2.0/responses.json",
+    "sha256": "366b835083ceae0543159af72096947b76cc5812b0a8bb5f966aeee209b785e8",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  },
+  "v3.4.1": {
+    "family": "nested-cursor",
+    "fixture": "./v3.4.1/responses.json",
+    "sha256": "de79a4d5c5be32042ed54802e03d3d5c17919ab448799b100baaf06bd6139330",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  },
+  "v4.0.0": {
+    "family": "nested-cursor",
+    "fixture": "./v4.0.0/responses.json",
+    "sha256": "84e28c14a534cecfcdc41b78b71df27a96e1e4400cff351af05fd19b96e7c614",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  },
+  "v4.0.1": {
+    "family": "nested-cursor",
+    "fixture": "./v4.0.1/responses.json",
+    "sha256": "7ce55545bedc67176a5b88efaa4953a5938b5d5e5b599979dbe3aee63b481e4d",
+    "evidence": "synthetic contract fixtures; not real-server certification"
+  }
+}
