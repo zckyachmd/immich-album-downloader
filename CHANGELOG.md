@@ -2,10 +2,15 @@
 
 This file records user-visible changes from the current rewrite onward. Maintainers should update this file for each user-visible change and assign a release date only after verified publication.
 
-## Unreleased
+## 2.0.1 — Unreleased
+
+### Added
+
+- Native npm executable alias `iad` alongside the existing `immich-album-downloader` command; both use the same CLI entrypoint.
 
 ### Documentation
 
+- Distinguish a persistent global npm installation from temporary npx execution, with short and full command examples.
 - Replaced the repository preview with an English walkthrough of the published npm 2.0.0 package; no runtime or package change.
 
 ## 2.0.0 — 2027-01-01

@@ -1,14 +1,13 @@
 # CLI command reference
 
-This reference targets version 2.0.0 on Node.js 24+. Examples use `iad`, a shell helper for the exact npm package version:
+This reference targets version 2.0.1 (release candidate) on Node.js 24+. `iad` is the native executable alias introduced in 2.0.1. After publication:
 
 ```sh
-PACKAGE='immich-album-downloader@2.0.0'
-iad() { npx --yes "$PACKAGE" "$@"; }
+npm install -g immich-album-downloader@2.0.1
 iad --help
 ```
 
-For development, build the repository and replace `iad` with `node dist/main.js`. To inspect any command, append `--help`, for example `iad download --help`, `iad profile add --help`, or `iad state restore --help` (nested commands have their own help).
+The existing `immich-album-downloader` executable remains compatible. Without a global install, replace `iad` with `npx --yes immich-album-downloader@2.0.1`; to explicitly select the short executable, run `npx --yes --package immich-album-downloader@2.0.1 iad --help`. For development, build and use `node dist/main.js`. Inspect nested commands with `iad download --help`, `iad profile add --help`, or `iad state restore --help`.
 
 ## Global options
 

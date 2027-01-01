@@ -1,24 +1,23 @@
 # Usage guide
 
-This guide targets the **2.0.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; tested runtimes are Node 24 and 26. Version 2.0.0 is published on npm; pin it to use the reviewed CLI. For source development, see [README](README.md).
+This guide targets the **2.0.1 Node.js CLI** (release candidate). Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not the published 2.0.0. For source development, see [README](README.md).
 
 ## 1. Choose a connection
 
-Run the published npm version directly without a global installation:
+After publication, install once for a persistent `iad` command, or use npx without global installation:
 
 ```sh
-npx --yes immich-album-downloader@2.0.0 --help
-npx --yes immich-album-downloader@2.0.0 setup
-```
-
-The following examples use a small shell helper to avoid repeating the package version:
-
-```sh
-iad() { npx --yes immich-album-downloader@2.0.0 "$@"; }
+npm install -g immich-album-downloader@2.0.1
 iad --help
+iad setup
 ```
 
-Alternatively, run the same arguments with `node dist/main.js` after building the source locally. See [Command reference](docs/COMMANDS.md) for all flags.
+```sh
+npx --yes immich-album-downloader@2.0.1 --help
+npx --yes --package immich-album-downloader@2.0.1 iad setup
+```
+
+The examples below use the real installed command `iad`; the compatible full command is `immich-album-downloader`. To run without a global install, replace `iad` with `npx --yes immich-album-downloader@2.0.1`. Alternatively, use `node dist/main.js` after building the source. See [Command reference](docs/COMMANDS.md) for all flags.
 
 In a TTY (without `--json` or `--non-interactive`), setup asks for server URL, masked API key and destination, then validates before saving. Saving the credential is optional and explicitly confirmed. Without a TTY, use the scripted profile flow below. No arguments offer setup only when there is no profile; non-TTY prints help.
 
@@ -130,7 +129,7 @@ Add `--json --non-interactive` for machines. Successful command result is one st
 | 6 | Connection failed; check URL, trusted CA, network and timeouts |
 | 130 | Cancelled; inspect journal and resume |
 
-**Large originals/timeouts:** inspect the partial job and increase the per-original attempt timeout explicitly only if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=300000 npx --yes immich-album-downloader@2.0.0 --profile home resume JOB_UUID`). The default is 180000 ms; allowed values remain 5000–600000 ms. Header/body-idle and metadata caps remain separate, and a retry starts from byte zero.
+**Large originals/timeouts:** inspect the partial job and increase the per-original attempt timeout explicitly only if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=300000 iad --profile home resume JOB_UUID`). The default is 180000 ms; allowed values remain 5000–600000 ms. Header/body-idle and metadata caps remain separate, and a retry starts from byte zero.
 
 **Destination busy:** wait for the existing job; do not delete the coordination file or override a lock. **State scope mismatch:** return to the original profile/key/output or use a separate destination. **Pending sidecar:** use a closed, independently checkpointed legacy DB for import; never delete SQLite journal files to force restore. **Plan changed:** preview again. **Unsupported filesystem:** choose a reliable local destination. **Unknown version or malformed upstream:** stop; do not bypass compatibility validation. **Blank album label:** use stable ID; valid empty label is allowed on reviewed tags.
 

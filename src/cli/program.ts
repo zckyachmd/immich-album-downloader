@@ -180,7 +180,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
   let completed = false;
   configureLogging({ machine: json, secrets: [] });
   const program = new Command()
-    .name("immich-album-downloader")
+    .name(path.basename(process.argv[1] ?? "") === "iad" ? "iad" : "immich-album-downloader")
     .description("Read-only Immich album downloader")
     .version(__APP_VERSION__)
     .option("--profile <name>", "select a saved profile")

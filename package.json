@@ -1,6 +1,6 @@
 {
   "name": "immich-album-downloader",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Fast, safe, and resumable Immich album backups.",
   "license": "MIT",
   "author": "Zacky Achmad",
@@ -22,7 +22,8 @@
   "packageManager": "npm@11.21.3",
   "type": "module",
   "bin": {
-    "immich-album-downloader": "./dist/main.js"
+    "immich-album-downloader": "./dist/main.js",
+    "iad": "./dist/main.js"
   },
   "exports": {
     ".": "./dist/index.js"

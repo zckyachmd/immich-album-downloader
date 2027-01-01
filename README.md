@@ -4,11 +4,30 @@
 
 Read-only album-original downloads with named server profiles, explicit credentials, no-overwrite local writes, and a durable SQLite transfer journal.
 
-> **[Version 2.0.0 is available on npm](https://www.npmjs.com/package/immich-album-downloader/v/2.0.0).** This is a breaking rewrite of the 1.x CLI. All examples pin the published version; older 1.x packages do not provide these commands.
+> **Version 2.0.1 release candidate** adds the native `iad` command. [Version 2.0.0 is currently available on npm](https://www.npmjs.com/package/immich-album-downloader/v/2.0.0); its executable is `immich-album-downloader`. The examples below target 2.0.1 after publication. The 2.x CLI is a breaking rewrite of 1.x.
 
 ## Quick Start
 
-Prerequisite: **Node.js 24 or newer**, with npm/npx. No global installation or manual clone is required for the npm version.
+Prerequisite: **Node.js 24 or newer**, with npm/npx. Choose either way to run the same CLI:
+
+**Install once for a persistent command** (after 2.0.1 is published):
+
+```sh
+npm install -g immich-album-downloader@2.0.1
+iad --version
+iad setup
+```
+
+The full command `immich-album-downloader` remains available. Update the global package with `npm install -g immich-album-downloader`; remove it with `npm uninstall -g immich-album-downloader`. Uninstalling does not delete profiles or originals. If the command is not found, ensure your npm global executable directory is on `PATH` and reopen the shell.
+
+**Run without installing globally:**
+
+```sh
+npx --yes immich-album-downloader@2.0.1 --help
+npx --yes --package immich-album-downloader@2.0.1 iad setup
+```
+
+`npx` uses an execution cache and does not leave a persistent `iad` command in your shell. Pin the package version for reproducibility.
 
 ### 1. Create an Immich API key
 
@@ -28,7 +47,7 @@ See [Immich's API-key creation guide](https://api.immich.app/getting-started) an
 Run the interactive setup wizard:
 
 ```sh
-npx --yes immich-album-downloader@2.0.0 setup
+iad setup
 ```
 
 Enter a profile name (for example `home`), your Immich server URL, a masked API key and a private local download directory. The CLI validates the server and read access before optionally saving the key. It automatically negotiates an exact supported Immich API contract; no manual version selection is needed.
@@ -38,16 +57,16 @@ Enter a profile name (for example `home`), your Immich server URL, a masked API 
 Discover an album and preview the selection before downloading:
 
 ```sh
-npx --yes immich-album-downloader@2.0.0 --profile home doctor --check-connection
-npx --yes immich-album-downloader@2.0.0 --profile home albums
-npx --yes immich-album-downloader@2.0.0 --profile home download --all --dry-run
-npx --yes immich-album-downloader@2.0.0 --profile home download --all
-npx --yes immich-album-downloader@2.0.0 --profile home verify
+iad --profile home doctor --check-connection
+iad --profile home albums
+iad --profile home download --all --dry-run
+iad --profile home download --all
+iad --profile home verify
 ```
 
-For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. The package is resolved into npm's temporary execution cache rather than installed globally. Keep the exact version pin for reproducibility.
+For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. If using npx, replace `iad` with `npx --yes immich-album-downloader@2.0.1` in each example.
 
-See every command and option: `npx --yes immich-album-downloader@2.0.0 --help`, `... download --help`, or [Command reference](docs/COMMANDS.md). The [Usage guide](USAGE.md) covers explicit credential input, private certificates, resume, conflict recovery and maintenance.
+See every command and option: `iad --help`, `... download --help`, or [Command reference](docs/COMMANDS.md). The [Usage guide](USAGE.md) covers explicit credential input, private certificates, resume, conflict recovery and maintenance.
 
 > **Upgrading from the unreleased rewrite preview?** If you receive `STATE_SCOPE_UPGRADE_REQUIRED`, previous transfer history is preserved. See [the migration boundary](docs/durable-transfer-state.md#earlier-unreleased-rewrite-state) before proceeding; never delete the old journal or overwrite media. Published 1.x database history remains eligible for explicit history-only import.
 
@@ -117,7 +136,7 @@ For local package QA, build then create a local tarball (no registry publication
 ```sh
 npm pack --ignore-scripts
 # Use the exact tarball filename printed by npm.
-npx --yes --package ./immich-album-downloader-2.0.0.tgz immich-album-downloader --help
+npx --yes --package ./immich-album-downloader-2.0.1.tgz iad --help
 ```
 
 Run quality checks:

@@ -73,8 +73,15 @@ jobs:
             export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" XDG_STATE_HOME="$scratch/state"
             export npm_config_cache="$scratch/npm-cache" npm_config_ignore_scripts=true
             mkdir -p "$HOME"
-            test "$(npm exec --yes --package="$archive" -- immich-album-downloader --version)" = "$version"
-            npm exec --yes --package="$archive" -- immich-album-downloader --help > /dev/null
+            for command in iad immich-album-downloader; do
+              test "$(npm exec --yes --package="$archive" -- "$command" --version)" = "$version"
+              npm exec --yes --package="$archive" -- "$command" --help > /dev/null
+            done
+            npm install --global --prefix "$scratch/global" --ignore-scripts --no-audit --no-fund "$archive"
+            for command in iad immich-album-downloader; do
+              test "$("$scratch/global/bin/$command" --version)" = "$version"
+              "$scratch/global/bin/$command" --help > /dev/null
+            done
           )
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         id: upload
