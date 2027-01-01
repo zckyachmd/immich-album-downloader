@@ -1,0 +1,139 @@
+name: Publish npm package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: node scripts/release-gate.mjs verify-ref
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: |
+          npm pack --dry-run --json --ignore-scripts > "$RUNNER_TEMP/pack.json"
+          node scripts/release-gate.mjs verify-dry-pack "$RUNNER_TEMP/pack.json"
+
+  package:
+    needs: verify
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.archive.outputs.sha256 }}
+      version: ${{ steps.archive.outputs.version }}
+      commit: ${{ steps.archive.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/release-gate.mjs verify-ref
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Create and verify package archive
+        id: archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          release="$RUNNER_TEMP/npm-release"
+          mkdir -p "$release"
+          npm pack --json --ignore-scripts --pack-destination "$release" > "$RUNNER_TEMP/pack.json"
+          node scripts/release-gate.mjs verify-pack "$RUNNER_TEMP/pack.json" "$release"
+          archive="$release/immich-album-downloader-$version.tgz"
+          printf '%s\n' "sha256=$(sha256sum "$archive" | cut -d' ' -f1)" "version=$version" "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          scratch="$(mktemp -d)"
+          (
+            cd "$scratch"
+            export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" XDG_STATE_HOME="$scratch/state"
+            export npm_config_cache="$scratch/npm-cache" npm_config_ignore_scripts=true
+            mkdir -p "$HOME"
+            test "$(npm exec --yes --package="$archive" -- immich-album-downloader --version)" = "$version"
+            npm exec --yes --package="$archive" -- immich-album-downloader --help > /dev/null
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: upload
+        with:
+          name: npm-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/npm-release/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    needs: package
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact_id }}
+          path: ${{ runner.temp }}/npm-release
+          merge-multiple: true
+      - name: Confirm reviewed release artifact and source
+        shell: bash
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          COMMIT: ${{ needs.package.outputs.commit }}
+          DIGEST: ${{ needs.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$GITHUB_REF" = "refs/tags/v$VERSION"
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = zckyachmd/immich-album-downloader
+          test "$GITHUB_WORKFLOW_REF" = "$GITHUB_REPOSITORY/.github/workflows/npm-publish.yml@$GITHUB_REF"
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          main="$(git ls-remote "$remote" refs/heads/main | cut -f1)"
+          test "$main" = "$COMMIT"
+          tag="$(git ls-remote "$remote" "$GITHUB_REF" "${GITHUB_REF}^{}" | awk -v ref="$GITHUB_REF" '$2 == ref {raw=$1} $2 == ref "^{}" {peeled=$1} END {print peeled ? peeled : raw}')"
+          test "$tag" = "$COMMIT"
+          archive="$RUNNER_TEMP/npm-release/immich-album-downloader-$VERSION.tgz"
+          test -f "$archive"
+          test "$(find "$RUNNER_TEMP/npm-release" -type f | wc -l)" -eq 1
+          test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$DIGEST"
+          tar -xOzf "$archive" package/package.json | node -e 'let s=""; process.stdin.on("data",c=>s+=c); process.stdin.on("end",()=>{const p=JSON.parse(s); if(p.name!=="immich-album-downloader"||p.version!==process.env.VERSION||p.private!==false)process.exit(1)})'
+          npm --version | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const [a,b,c]=s.trim().split(".").map(Number);if(!(a>11||(a===11&&(b>5||(b===5&&c>=1)))))process.exit(1)})'
+      - name: Publish certified tarball using npm Trusted Publishing
+        shell: bash
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/npm-release/immich-album-downloader-$VERSION.tgz"
+          npm publish "$archive" --ignore-scripts --access public --registry=https://registry.npmjs.org
