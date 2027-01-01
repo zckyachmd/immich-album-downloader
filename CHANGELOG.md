@@ -28,6 +28,8 @@ This is the Node.js rewrite after the existing `v1.0.14` tag. Package metadata i
 
 ### Fixed
 
+- Increased the default original-transfer attempt deadline from 30 to 180 seconds for large progressing streams, while keeping explicit 5–600-second overrides, 30-second metadata cap, 10-second header cap and 15-second body-idle cap. The new default passed 178 tests each on Node 24/26; real-server recovery had already succeeded with the explicit 180-second setting, not a rerun under the new default.
+
 - Valid empty album display labels no longer block the selected album; the stable album UUID remains authoritative.
 - Unbounded/nonprogressing pagination, incomplete enumeration, unknown payloads and unsupported versions are rejected instead of producing false success.
 - Duplicate/colliding names do not overwrite originals; interrupted or failed publication does not invent completed file proof.

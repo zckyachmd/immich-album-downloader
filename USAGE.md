@@ -44,13 +44,15 @@ HTTPS and certificate validation are required. For private CAs use Node's `NODE_
 | `DEFAULT_OUTPUT` | profile output or `./downloads`; command `--output` has priority |
 | `IMMICH_CONCURRENCY` | 5; 1–50 workers |
 | `IMMICH_MAX_RETRIES` | 3 additional retries; 0–10 |
-| `IMMICH_DOWNLOAD_TIMEOUT` | 30000 ms; 5000–600000 |
+| `IMMICH_DOWNLOAD_TIMEOUT` | 180000 ms per original attempt; 5000–600000 |
 | `IMMICH_RATE_LIMIT_REQUESTS` | 10; 1–10000 |
 | `IMMICH_RATE_LIMIT_WINDOW_MS` | 1000; 1–60000 ms |
 | `IMMICH_CONFIG_DIR`, `IMMICH_STATE_DIR`, `IMMICH_CACHE_DIR` | separate absolute non-root directories |
 | Linux | XDG config/state/cache (or ~/.config, ~/.local/state, ~/.cache) under immich-album-downloader |
 | macOS | ~/Library/Application Support/immich-album-downloader; state subdirectory; ~/Library/Caches/immich-album-downloader |
 | Windows | AppData Roaming config, Local state/cache; persistent credential ACL support not qualified |
+
+Original transfer attempts have a finite total deadline (180 seconds by default). Metadata has a 30-second total cap, response headers a 10-second cap, and a stalled response body a 15-second cap; shorter configured values narrow these limits. Increasing the original timeout does not allow an indefinitely idle stream.
 
 Use `doctor` to inspect resolved paths locally. A destination must be owned by the runtime account, not group/world-writable and on a filesystem with reliable local locking and hard links. Do not run concurrent clients against an unqualified network-mounted NAS destination. Existing media and legacy DB are not automatically adopted.
 
@@ -114,7 +116,7 @@ Add `--json --non-interactive` for machines. Successful command result is one st
 | 6 | Connection failed; check URL, trusted CA, network and timeouts |
 | 130 | Cancelled; inspect journal and resume |
 
-**Large originals/timeouts:** inspect the partial job and increase the per-attempt timeout explicitly if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=180000 node dist/main.js --profile home resume JOB_UUID`). This setting remains bounded; a retry starts from byte zero.
+**Large originals/timeouts:** inspect the partial job and increase the per-original attempt timeout explicitly only if the connection is otherwise healthy (e.g. `IMMICH_DOWNLOAD_TIMEOUT=300000 node dist/main.js --profile home resume JOB_UUID`). The default is 180000 ms; allowed values remain 5000–600000 ms. Header/body-idle and metadata caps remain separate, and a retry starts from byte zero.
 
 **Destination busy:** wait for the existing job; do not delete the coordination file or override a lock. **State scope mismatch:** return to the original profile/key/output or use a separate destination. **Pending sidecar:** use a closed, independently checkpointed legacy DB for import; never delete SQLite journal files to force restore. **Plan changed:** preview again. **Unsupported filesystem:** choose a reliable local destination. **Unknown version or malformed upstream:** stop; do not bypass compatibility validation. **Blank album label:** use stable ID; valid empty label is allowed on reviewed tags.
 
