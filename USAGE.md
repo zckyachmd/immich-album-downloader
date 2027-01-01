@@ -40,7 +40,7 @@ Use **one explicit method**: `--api-key-file <absolute private file>`, `--api-ke
 - Credential files must be owner-private and regular, not symlinked; on Windows private file/save support is refused until ACLs are qualified. Use explicit stdin/environment instead.
 - `login --save` validates read access before writing the credential. It is protected by filesystem permission, **not encrypted**; never share profile directories or screen recordings containing them.
 - No raw `--api-key`; no implicit CWD `.env`; avoid secrets in shell commands, history, URLs or screenshots.
-- `profile edit home --output /new/destination` changes destination; with `--base-url` any changed normalized server URL requires logout first. An output or key change creates a separate transfer scope; old proof stays separate.
+- `profile edit home --output /new/destination` changes destination; with `--base-url` any changed normalized server URL requires logout first. An output or key change creates a separate transfer scope; old proof stays separate. Scope identifiers use a versioned, domain-separated credential derivation; saved keys are still permission-protected, not encrypted.
 - `logout` removes selected saved credential only. `profile remove home --yes` or `reset config --yes` remove selected local profile and credential; media and journal are preserved. Keep the original connection/credential/scope information in a private backup if needed for future history or verification.
 - Ephemeral use: use `--ephemeral --base-url https://photos.example.test --api-key-stdin --output /absolute/path` with an applicable command (for example albums). Do not combine ephemeral with `--profile`. Never send a saved profile key to a different server.
 
@@ -95,6 +95,10 @@ A partial transfer exits nonzero and includes the job ID when available. `resume
 
 History and verify are local-only and use the same profile/key/destination scope; they do not contact Immich. Verification re-hashes existing proof; missing, changed, unsafe, unresolved, or no proof is unsuccessful. It does not establish current remote byte identity or full server backup completeness.
 
+### Earlier unreleased rewrite state
+
+If a previous **unreleased rewrite candidate** journal matches this destination (or cannot safely be excluded), state commands can refuse with exit 5 / `STATE_SCOPE_UPGRADE_REQUIRED`. This protects existing media and prior proof from silent scope replacement. Do not reset, rename or delete the old journal to bypass the guard. Preserve the original profile/configuration, media and state; use the exact previously reviewed/pinned source to inspect or export history without touching originals. No automatic alias or migration is performed. A new transfer can use a genuinely separate destination and state directory, not reuse the same existing media with a new empty ledger. This is distinct from the published 1.x legacy SQLite history import below.
+
 ### Conflict handling and state maintenance
 
 Never delete a conflicting original just to pass verification. Review the conflict, preserve or independently move the file if appropriate, then explicitly resume when ready. Acknowledgment releases only the journal write block; it does not erase files or adopt proof.
@@ -130,10 +134,10 @@ Add `--json --non-interactive` for machines. Successful command result is one st
 
 **Destination busy:** wait for the existing job; do not delete the coordination file or override a lock. **State scope mismatch:** return to the original profile/key/output or use a separate destination. **Pending sidecar:** use a closed, independently checkpointed legacy DB for import; never delete SQLite journal files to force restore. **Plan changed:** preview again. **Unsupported filesystem:** choose a reliable local destination. **Unknown version or malformed upstream:** stop; do not bypass compatibility validation. **Blank album label:** use stable ID; valid empty label is allowed on reviewed tags.
 
-Global `--verbose` diagnostics remain redacted but may include contextual paths; avoid publishing raw logs. See [Security](SECURITY.md).
+Global `--verbose` diagnostics use forward-only terminal-control sanitization and credential redaction, but may include contextual paths. Previously written logs are not retroactively cleaned; avoid publishing raw logs. See [Security](SECURITY.md).
 
 ## 5. Docker and qualification
 
 See [README](README.md#docker) for verified GHCR image selection and named-volume examples; build locally with `docker build -t immich-album-downloader:dev .` and `docker run --rm immich-album-downloader:dev --help`. The image runs as the node user with `/downloads` for media and separate directories under `/state`. Mount only required owner-private data with matching runtime ownership. Do not embed real keys in command arguments or image layers.
 
-Exact reviewed tag fixtures and bounded official isolated v4.0.1 lab evidence are described in [README](README.md). Actual NAS/network filesystem, Windows credentials, power-loss durability, public npm release and other real-server tags remain separate qualification work.
+Exact reviewed tag fixtures and bounded official isolated v4.0.1 lab evidence are described in [README](README.md). Actual NAS/network filesystem, Windows credentials, power-loss durability and other real-server tags remain separate qualification work; the npm delivery path does not change these limits.

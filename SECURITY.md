@@ -8,6 +8,7 @@ This repository documents the Node.js 2.0.0 CLI. Do not assume that older 1.x pa
 
 - Use a dedicated least-privilege Immich key: `album.read` + `asset.download` for reviewed embedded-album versions, plus `asset.read` for reviewed paginated-album versions. No `all`, administrator or write permission is required. See [exact-tag permission evidence](docs/IMMICH-CONTRACTS.md#api-key-permissions).
 - Use the masked prompt, an explicitly supplied process secret, a protected absolute key file, or piped stdin. Never put a raw API key in a command argument, URL, committed configuration, or screenshot. The CLI does not implicitly load the current directory's .env.
+- The transfer scope identifier is versioned, derived using PBKDF2-HMAC-SHA256 with 600,000 iterations and domain separation bound to the profile identity, normalized server URL and resolved destination. It is not encryption or a way to recover the API key; keep the state and credential directories private.
 - Saved credentials are owner-private files, not encrypted; Windows persistent private-file support is refused until ACL behavior is qualified. Logout removes the selected saved credential, not media/state. Revoke exposed keys through Immich.
 - HTTPS and TLS verification are required for normal use. Private CAs must be explicitly trusted via Node's CA configuration. Disabling certificate verification is rejected. Explicit insecure HTTP is only for a trusted local/test network. No credential-forwarding redirects.
 - Unknown, unreviewed or malformed API contracts fail closed. The adapter sends a key only to the chosen origin for reviewed read-only operations.
@@ -20,7 +21,9 @@ Default media destination is `./downloads` unless profile/environment/command se
 - Local SHA-256 proof is checked before skipping; opaque upstream checksum metadata is **not** assumed to prove original-file content. `verify` checks recorded local bytes, not current remote data or complete server backup coverage.
 - Unknown, modified or conflicting existing originals are never overwritten, including on `--force`. The journal retains intent and proof; crash remnants are not broadly deleted.
 - Use explicit scoped import/backup/restore/reset commands as documented. Preview/plan hashes and no-overwrite backups protect state; copied/imported history is not automatically trusted as local proof.
-- Do not delete SQLite sidecars or coordinator locks to bypass safety checks.
+- If an earlier **unreleased rewrite** journal matches the destination, or its association cannot be safely determined, transfer-state access refuses with `STATE_SCOPE_UPGRADE_REQUIRED`. It is not silently aliased or migrated. Preserve the original state and media; review/export with the exact earlier pinned source before considering a separately reviewed migration. Published 1.x legacy history import is a different, explicitly supported history-only operation.
+- Diagnostics use forward-only terminal-control stripping and credential-assignment redaction, with bounded output. Previously written logs are not sanitized retroactively, and diagnostics are not guaranteed free of every contextual identifier. Do not publish raw logs.
+- Do not delete SQLite sidecars, journals or coordinator locks to bypass safety checks.
 
 See [object transfer integrity](docs/transfer-integrity.md) and [durable state](docs/durable-transfer-state.md) for precise guarantees and limits.
 

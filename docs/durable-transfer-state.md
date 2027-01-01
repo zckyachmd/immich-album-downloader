@@ -2,6 +2,14 @@
 
 This extends the original-transfer contract. The active downloader now uses a private, profile/server/credential/destination-scoped `transfer-journal.sqlite`, rather than updating the transitional `downloads.db` rows. Old databases and media are untouched; unrecognized previous files remain conflicts, not auto-adopted proofs. The CLI supports explicit read-only status/history/verify and guarded legacy import, backup and restore.
 
+## Earlier unreleased rewrite state
+
+The current transfer scope is versioned and derived using PBKDF2-HMAC-SHA256 (600,000 iterations), with a stable domain marker plus the profile identity, normalized server URL and resolved destination. It is a scope identity, not encrypted credential storage.
+
+Older **unreleased rewrite candidates** used a different, unversioned scope directory. A known prior rewrite journal matching the selected canonical destination, or an ambiguous unsafe association, causes state access to fail closed with exit 5 / `STATE_SCOPE_UPGRADE_REQUIRED`. The CLI does not recompute an old credential-derived alias, move or change the old SQLite journal, or adopt its media/proofs automatically. Never delete/rename the journal, change the state directory alone, or force an overwrite to bypass this guard. Preserve the original state/configuration and originals. Review or export the old proof/metadata using the exact pinned previous candidate, then plan an explicit migration separately. If starting a new transfer instead, use a genuinely separate new destination **and** state directory, preserving the old originals.
+
+This is not a rejection of published 1.x history import: the explicit `state migrate` operation below remains history-only and does not trust or adopt original-file proof.
+
 ## Guarantees
 
 - Complete remote enumeration precedes the real job and destination writes. One local destination coordination lock covers all selected albums, including programmatic album download. The permanent private `.immich-state/destination-lock.sqlite` is an empty SQLite coordination file, not the user's download ledger. SQLite's OS-backed write lock is released on process termination; no PID, age lease, file deletion or speculative stale-lock breaking. Another job to exactly the same canonical root returns a bounded busy error even when its profile or state root differs. Dry-run does not create output/state.

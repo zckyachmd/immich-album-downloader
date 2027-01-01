@@ -1,6 +1,8 @@
 # Immich Album Downloader
 
-Read-only, resumable album-original downloader for Immich. Built for Node.js, with named server profiles, explicit credentials, safe local writes and a durable SQLite transfer journal.
+**Fast, safe, and resumable Immich album backups.**
+
+Read-only album-original downloads with named server profiles, explicit credentials, no-overwrite local writes, and a durable SQLite transfer journal.
 
 > **Version 2.0.0 documentation.** This is a breaking Node.js rewrite of the 1.x CLI. The npm commands below target version 2.0.0 explicitly; if that version has not yet appeared in the registry, use the development instructions. Older 1.x packages do not provide these commands.
 
@@ -47,6 +49,8 @@ For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. 
 
 See every command and option: `npx --yes immich-album-downloader@2.0.0 --help`, `... download --help`, or [Command reference](docs/COMMANDS.md). The [Usage guide](USAGE.md) covers explicit credential input, private certificates, resume, conflict recovery and maintenance.
 
+> **Upgrading from the unreleased rewrite preview?** If you receive `STATE_SCOPE_UPGRADE_REQUIRED`, previous transfer history is preserved. See [the migration boundary](docs/durable-transfer-state.md#earlier-unreleased-rewrite-state) before proceeding; never delete the old journal or overwrite media. Published 1.x database history remains eligible for explicit history-only import.
+
 ## What it does
 
 - Select accessible albums by ID, name/filter, or all; preview the complete plan before downloading.
@@ -75,7 +79,7 @@ On the official local v4.0.1 lab, each Node runtime discovered owned/shared/empt
 
 A separate real-server v4.0.1 run completed **84 originals (616,099,645 bytes)** after deliberate cancellation and exact job resume. One large original exceeded the then-default 30-second per-attempt timeout; an exact resume with an explicit 180-second timeout completed it. Repeating the selection skipped all 84 after local verification; a read-only verify checked 84 with no missing, changed or conflicting files. The original-transfer default has since been raised to a finite 180 seconds while retaining shorter response-header, body-idle and metadata limits. The complete real-server run was not repeated after this default-only change; the explicit 180-second recovery was observed in the prior run. These are anonymized aggregate results, not a remote checksum claim, broad server/NAS certification or filesystem qualification.
 
-Latest source QA at commit `b2404113`: **181 tests passed on each Node 24/26**, including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. Typecheck passed on both runtimes. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
+Latest source QA at commit `6caeb18d`: **185 tests passed on each Node 24/26** (60 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, and forward-only log sanitization. Typecheck passed on both runtimes. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
 
 ## Docker
 

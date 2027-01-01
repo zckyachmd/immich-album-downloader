@@ -37,6 +37,8 @@ The exact-tag fixture index contains SHA-256 hashes of original synthetic payloa
 - HTTP 429/502/503/504 metadata retries stay in a single bounded layer; the original-transfer policy owns original retries. Authentication, malformed payload and compatibility failures are not retried or probed via alternate paths.
 - The normalized remote checksum is an **opaque, algorithm-unknown metadata value**: the public response does not distinguish file-content SHA-1 from historical path-derived SHA-1. It is not proof of original bytes. the original-transfer policy distinguishes local integrity from remote verification.
 
+An earlier unreleased rewrite journal can cause a local `STATE_SCOPE_UPGRADE_REQUIRED` refusal, independent of the server contract or API key permissions. See the [scope migration boundary](durable-transfer-state.md#earlier-unreleased-rewrite-state); do not broaden API permissions to bypass local state safeguards.
+
 The active CLI now integrates the original transfer and scoped durable journal described in [transfer integrity](transfer-integrity.md) and [durable transfer state](durable-transfer-state.md). Other real-server tags and platform/filesystem qualification remain unverified. Version distribution does not extend the API compatibility claims.
 
 ### Album display-name edge case (v4.0.1)
