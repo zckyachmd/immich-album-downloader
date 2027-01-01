@@ -42,7 +42,7 @@ export function exitFor(error: unknown): number {
   if (error instanceof ConfigurationError || getErrorCode(error) === "VALIDATION_ERROR" || error instanceof CommanderError) return 2;
   const code = getErrorCode(error);
   if (code === "UNSUPPORTED_IMMICH_VERSION") return 4;
-  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR" || code === "RESUME_SOURCE_CHANGED" || code === "RESUME_POLICY_UNAVAILABLE") return 5;
+  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR" || code === "RESUME_SOURCE_CHANGED" || code === "RESUME_POLICY_UNAVAILABLE" || code === "STATE_SCOPE_UPGRADE_REQUIRED") return 5;
   if (code === "NETWORK_ERROR") return 6;
   if (code === "API_ERROR") {
     const status = (error as { statusCode?: number }).statusCode;
@@ -80,6 +80,7 @@ function fail(command: string, error: unknown, json: boolean): number {
   const outcome = error instanceof JournalIntegrityError ? error.report : error instanceof IncompleteEnumerationError ? error.outcome : undefined;
   const guidance = reasonCode === "DESTINATION_BUSY" ? "Destination is busy. Retry after the current job finishes."
     : reasonCode === "DESTINATION_UNAVAILABLE" ? "Existing destination coordination is unavailable; no state was changed."
+    : reasonCode === "STATE_SCOPE_UPGRADE_REQUIRED" ? "Pre-release transfer history uses an older credential scope. It is preserved unchanged; use the pinned previous candidate for read-only verification or choose a new destination and state directory. No automatic migration was attempted."
     : reasonCode === "TRANSFER_STATE" ? "The selected local transfer state cannot be read safely."
     : reasonCode === "TRANSFER_JOB_NOT_FOUND" ? "Job not found in the selected transfer scope."
     : reasonCode === "STATE_SIDECAR_PRESENT" ? "SQLite sidecar present. Use a closed, checkpointed snapshot; nothing was overwritten."

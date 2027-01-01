@@ -1,11 +1,12 @@
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { pbkdf2Sync } from "node:crypto";
 import { ConfigurationError } from "../lib/errors";
 import type { AppConfig } from "../lib/config";
 import { DEFAULT_ORIGINAL_TIMEOUT_MS } from "../lib/timeouts";
 import { ProfileStore, normalizeBaseUrl } from "./profiles";
 import { resolveCredential, type CredentialOptions } from "./credentials";
 import { resolveAppPaths, resolveOutputPath } from "./paths";
+import { assertNoUnversionedRewriteJournal } from "./scopeCompatibility";
 
 export interface RuntimeOptions extends CredentialOptions {
   profile?: string;
@@ -18,30 +19,34 @@ export interface RuntimeOptions extends CredentialOptions {
 
 let stateDir: string | undefined;
 let stateIdentity: string | undefined;
+let stateProfileId: string | undefined;
+let stateOutput: string | undefined;
 
-// Current legacy ledger has no server/account identity. Keep new state isolated by
-// profile, server, private credential fingerprint and destination until verified migration.
-function scopeIdentity(config: AppConfig): string {
-  return createHash("sha256").update(JSON.stringify([
-    normalizeBaseUrl(config.baseUrl), createHash("sha256").update(config.apiKey).digest("hex"), resolveOutputPath(config.defaultOutput),
-  ])).digest("hex");
+// A deterministic, domain-separated KDF is used for scope identity, never for
+// storing a login credential. Profile, origin and destination are part of the salt.
+function scopeIdentity(config: AppConfig, profileId: string): string {
+  const salt = JSON.stringify(["immich-album-downloader/credential-scope/v2", profileId,
+    normalizeBaseUrl(config.baseUrl), resolveOutputPath(config.defaultOutput)]);
+  return pbkdf2Sync(config.apiKey, salt, 600_000, 32, "sha256").toString("hex");
 }
 
 export function configureStateScope(config: AppConfig, profileId: string): void {
-  const identity = scopeIdentity(config);
-  const digest = createHash("sha256").update(JSON.stringify([profileId, identity])).digest("hex");
-  const directory = path.join(resolveAppPaths().state, "downloads", digest);
+  const identity = scopeIdentity(config, profileId);
+  const directory = path.join(resolveAppPaths().state, "downloads", `v2-${identity}`);
   if (stateDir && stateDir !== directory) throw new ConfigurationError("A different download scope is already open in this process. Start a new invocation.");
   stateDir = directory;
   stateIdentity = identity;
+  stateProfileId = profileId;
+  stateOutput = resolveOutputPath(config.defaultOutput);
 }
 
 export function ensureStateScope(config: AppConfig): void {
   if (!stateDir) configureStateScope(config, "programmatic");
-  else if (stateIdentity !== scopeIdentity(config)) throw new ConfigurationError("Download configuration differs from the established state scope.");
+  else if (stateIdentity !== scopeIdentity(config, stateProfileId!)) throw new ConfigurationError("Download configuration differs from the established state scope.");
 }
 export function runtimeStateDirectory(): string {
-  if (!stateDir) throw new ConfigurationError("No download state scope has been established.");
+  if (!stateDir || !stateOutput) throw new ConfigurationError("No download state scope has been established.");
+  assertNoUnversionedRewriteJournal(stateDir, stateOutput);
   return stateDir;
 }
 

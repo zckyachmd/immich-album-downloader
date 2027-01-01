@@ -10,6 +10,7 @@ import { TransferError } from "./atomicTransfer";
 import { albumComponent, assetComponents, inspectExisting, prepareAlbumDirectory } from "./transferPaths";
 
 import { acquireDestinationLock } from "./destinationLock";
+import { runtimeStateDirectory } from "../config/runtime";
 import { TransferState, plannedOriginal, type PlannedOriginal } from "./transferState";
 
 interface AlbumPlan { entries: { asset: ImmichAsset; request: PlannedOriginal; name: string }[]; missing: number; albumName: string }
@@ -77,6 +78,7 @@ export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: strin
   let state: TransferState | undefined;
   let jobId: string | undefined;
   try {
+    runtimeStateDirectory(); // Reject old scopes before creating destination coordination.
     lock=await acquireDestinationLock(outputDir,{signal:controller.signal});
     state=await TransferState.open(lock);
     await state.recover();

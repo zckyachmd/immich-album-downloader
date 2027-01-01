@@ -4,6 +4,8 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensurePrivateDirectory } from "../config/privateFiles";
 import { runtimeStateDirectory } from "../config/runtime";
+import { TRANSFER_JOURNAL_APPLICATION_ID } from "../config/scopeCompatibility";
+export { TRANSFER_JOURNAL_APPLICATION_ID } from "../config/scopeCompatibility";
 import { AppError } from "./errors";
 import type { DestinationLock } from "./destinationLock";
 import type { TransferIntentPaths, TransferIdentity, TransferJournalHooks, TransferReceipt } from "./atomicTransfer";
@@ -29,7 +31,6 @@ interface ItemRow { relative: string; source_identity: string; status: ItemStatu
 const fail = () => new AppError("Durable transfer state could not be safely established or updated", "TRANSFER_STATE");
 const conflict = () => new AppError("Transfer journal contains an unresolved destination conflict", "TRANSFER_CONFLICT");
 const now = () => Date.now();
-export const TRANSFER_JOURNAL_APPLICATION_ID = 0x494d4a31; // IMJ1, private transfer-journal schema
 function relativePath(s: string): string {
   const parts = s.split(path.sep);
   if (parts.length !== 2 || parts.some(p => !p || p === "." || p === ".." || path.basename(p) !== p || /[\\/\u0000]/.test(p)) || path.isAbsolute(s)) throw fail();
@@ -66,7 +67,7 @@ export class TransferState {
       db = new DatabaseSync(file);
       db.exec("PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON;");
       const scopeId=path.basename(dir);
-      if(!/^[a-f0-9]{64}$/.test(scopeId)) throw fail();
+      if(!/^v2-[a-f0-9]{64}$/.test(scopeId)) throw fail();
       const marker=db.prepare("PRAGMA application_id").get()?.application_id;
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
       if (version === 0) {

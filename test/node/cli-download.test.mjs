@@ -6,6 +6,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 
 const cli = fileURLToPath(new URL("../../dist/main.js", import.meta.url));
 const ALBUM = "11111111-1111-4111-8111-111111111111";
@@ -142,4 +144,17 @@ test("empty labels do not weaken control-character, type or duplicate-ID rejecti
     const listing = await f.invoke(["albums"]);
     assert.equal(listing.code, 5); assert.equal(listing.data.reasonCode, "IMMICH_CONTRACT_ERROR");
   }
+});
+
+
+test("old unreleased journal blocks a transfer before destination coordination or originals", async t=>{
+  const f=await fixture(t,"v4.0.1");
+  const old="c".repeat(64), oldDir=path.join(f.root,"state","downloads",old);
+  fs.mkdirSync(oldDir,{recursive:true,mode:0o700});
+  const file=path.join(oldDir,"transfer-journal.sqlite");const db=new DatabaseSync(file);
+  db.exec("PRAGMA application_id=1229802033; PRAGMA user_version=3; CREATE TABLE scope(id INTEGER PRIMARY KEY,root TEXT,scope_id TEXT)");db.prepare("INSERT INTO scope VALUES(1,?,?)").run(f.output,old);db.close();fs.chmodSync(file,0o600);
+  const hash=()=>createHash("sha256").update(fs.readFileSync(file)).digest("hex"), before=hash();
+  const run=await f.invoke(["download","--album",ALBUM]);assert.equal(run.code,5);assert.equal(run.data.reasonCode,"STATE_SCOPE_UPGRADE_REQUIRED");
+  assert.equal(fs.existsSync(f.output),false);assert.equal(hash(),before);assert.equal(fs.readdirSync(oldDir).length,1);
+  assert.deepEqual(fs.readdirSync(path.dirname(oldDir)),[old]);assert.ok(!f.requests.some(r=>r.url.includes("/original")));
 });

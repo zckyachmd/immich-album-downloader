@@ -97,7 +97,7 @@ async function scopeFor(output:string):Promise<Scope>{
   const requested=path.resolve(output),info=await stat(requested);if(!info)throw new AppError("The existing destination is unavailable.","DESTINATION_UNAVAILABLE");
   safeDirectory(info);
   const root=await fs.realpath(requested);if(root===path.parse(root).root)throw unsafe();
-  const id=path.basename(runtimeStateDirectory());if(!/^[a-f0-9]{64}$/.test(id))throw unsafe();
+  const id=path.basename(runtimeStateDirectory());if(!/^v2-[a-f0-9]{64}$/.test(id))throw unsafe();
   return {root,id};
 }
 function scopeId():string{return path.basename(runtimeStateDirectory());}

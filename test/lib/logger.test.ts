@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { log, resetProgressTracking, logProgress } from "../../src/lib/logger";
+import { log, resetProgressTracking, logProgress, sanitizeForLogging, configureLogging } from "../../src/lib/logger";
 
 describe("logger", () => {
   let originalConsoleLog;
@@ -149,4 +149,32 @@ describe("logger", () => {
       logProgress(5, 10);
     });
   });
+});
+
+
+test("terminal controls are removed and credential assignments stay redacted", () => {
+  configureLogging({ secrets: ["synthetic-active-credential"] });
+  try {
+    const message = "status \u001b[31mready\u001b[0m \u001b]0;title\u0007 done\n" +
+      "https://example.test/?api_key=synthetic-query-key&view=1 IMMICH_API_KEY=synthetic-env-key " +
+      "x-api-key: synthetic-header-key password='synthetic value' token=synthetic-token " +
+      "synthetic-active-credential\nAuthorization: Bearer synthetic-bearer";
+    const result = sanitizeForLogging(message);
+    for (const secret of ["synthetic-query-key", "synthetic-env-key", "synthetic-header-key", "synthetic value", "synthetic-token", "synthetic-active-credential", "synthetic-bearer"]) assert.ok(!result.includes(secret));
+    assert.ok(result.includes("status ready  done"));
+    assert.ok(result.includes("?api_key=***&view=1"));
+    assert.ok(result.includes("Authorization") || result.includes("authorization: ***"));
+    assert.ok(!result.includes("\u001b"));
+    assert.equal(sanitizeForLogging("prefix \u001b]0;unfinished title"), "prefix ");
+    assert.ok(!sanitizeForLogging("synthetic-active-\u001b[0mcredential").includes("synthetic-active-credential"));
+  } finally { configureLogging({ secrets: [] }); }
+});
+
+test("long ordinary diagnostics have bounded output and preserve redaction", () => {
+  const message = "status summary ready; ".repeat(8000) + " password=synthetic-long-secret";
+  const sanitized = sanitizeForLogging(message);
+  assert.ok(sanitized.length <= 65550);
+  assert.ok(sanitized.endsWith(" [truncated]"));
+  assert.ok(!sanitized.includes("synthetic-long-secret"));
+  assert.ok(sanitizeForLogging("İ normal text token=synthetic-unicode-secret").includes("token=***"));
 });

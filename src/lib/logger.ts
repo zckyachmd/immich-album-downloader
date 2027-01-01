@@ -62,22 +62,89 @@ export function redactActiveSecrets(value: string): string {
   return sanitized;
 }
 
+// Consume terminal control strings once, including an unterminated control string.
+// No regex scan/backtracking over untrusted terminal payloads.
+function stripTerminalControls(value: string): string {
+  const chunks: string[] = [];
+  let start = 0, i = 0;
+  while (i < value.length) {
+    const code = value.charCodeAt(i);
+    const esc = code === 0x1b;
+    const control = esc || code <= 0x09 || (code >= 0x0b && code <= 0x1f) || (code >= 0x7f && code <= 0x9f);
+    if (!control) { i++; continue; }
+    if (i > start) chunks.push(value.slice(start, i));
+    const next = esc ? value.charCodeAt(i + 1) : code;
+    i++;
+    const osc = next === (esc ? 0x5d : 0x9d);
+    const terminalString = osc || [0x50, 0x58, 0x5e, 0x5f].includes(next) && esc || [0x90, 0x98, 0x9e, 0x9f].includes(next) && !esc;
+    if (terminalString) {
+      if (esc) i++;
+      while (i < value.length) {
+        const c = value.charCodeAt(i++);
+        if ((osc && c === 0x07) || c === 0x9c) break;
+        if (c === 0x1b && value.charCodeAt(i) === 0x5c) { i++; break; }
+      }
+    } else if (next === (esc ? 0x5b : 0x9b)) {
+      if (esc) i++;
+      while (value.charCodeAt(i) >= 0x30 && value.charCodeAt(i) <= 0x3f) i++;
+      while (value.charCodeAt(i) >= 0x20 && value.charCodeAt(i) <= 0x2f) i++;
+      if (value.charCodeAt(i) >= 0x40 && value.charCodeAt(i) <= 0x7e) i++;
+    }
+    start = i;
+  }
+  if (start < value.length) chunks.push(value.slice(start));
+  return chunks.join("");
+}
+
+// Fixed literal labels and forward-only value scans; quoted values are redacted too.
+function redactAssignments(value: string): string {
+  const matches = (label: string, offset: number) => value.slice(offset, offset + label.length).toLowerCase() === label;
+  const labels = ["immich_api_key", "authorization", "x-api-key", "password", "secret", "token", "auth"];
+  const chunks: string[] = [];
+  let start = 0, i = 0;
+  const whitespace = (c: string | undefined) => c !== undefined && c.trim() === "";
+  while (i < value.length) {
+    const query = value[i] === "?" || value[i] === "&";
+    const queryLabel = query ? ["api_key", "api-key", "apikey"].find(label => matches(label, i + 1)) : undefined;
+    const label = queryLabel ?? labels.find(label => matches(label, i));
+    if (!label) { i++; continue; }
+    const labelStart = i + (queryLabel ? 1 : 0);
+    let j = labelStart + label.length;
+    while (whitespace(value[j])) j++;
+    const delimiter = value[j];
+    if (queryLabel ? delimiter !== "=" : label === "x-api-key" || label === "authorization" ? delimiter !== ":" : delimiter !== "=" && delimiter !== ":") { i++; continue; }
+    j++;
+    while (whitespace(value[j])) j++;
+    const valueStart = j;
+    if (label === "authorization") {
+      while (j < value.length && value[j] !== "\n") j++;
+    } else if (value[j] === '"' || value[j] === "'") {
+      const quote = value[j++];
+      while (j < value.length) {
+        const c = value[j++];
+        if (c === "\\" && j < value.length) { j++; continue; }
+        if (c === quote) break;
+      }
+    } else {
+      while (j < value.length && !whitespace(value[j]) && value[j] !== '"' && value[j] !== "'" && (label === "x-api-key" || value[j] !== "&")) j++;
+    }
+    if (j === valueStart) { i++; continue; }
+    if (i > start) chunks.push(value.slice(start, i));
+    const prefix = queryLabel ? `${value[i]}api_key=` : label === "immich_api_key" ? "IMMICH_API_KEY="
+      : label === "x-api-key" || label === "authorization" ? `${label}: ` : `${value.slice(labelStart, labelStart + label.length)}=`;
+    chunks.push(prefix, "***");
+    i = j;
+    start = j;
+  }
+  if (start < value.length) chunks.push(value.slice(start));
+  return chunks.join("");
+}
+
+const MAX_LOG_CHARS = 65_536;
 export function sanitizeForLogging(message: unknown): string {
-  let sanitized = redactActiveSecrets(typeof message === "string" ? message : String(message));
-  sanitized = sanitized.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x09\x0b-\x1f\x7f]/g, "");
-  // Remove API keys
-  sanitized = sanitized.replace(/IMMICH_API_KEY\s*[=:]\s*[^\s&"']+/gi, "IMMICH_API_KEY=***");
-
-  // Remove API keys in URLs
-  sanitized = sanitized.replace(/[?&]api[_-]?key\s*=\s*[^\s&"']+/gi, "api_key=***");
-
-  // Remove x-api-key headers
-  sanitized = sanitized.replace(/x-api-key\s*:\s*[^\s"']+/gi, "x-api-key: ***");
-
-  // Remove potential tokens
-  sanitized = sanitized.replace(/(token|auth|password|secret)\s*[=:]\s*[^\s&"']+/gi, "$1=***");
-
-  return sanitized;
+  const stripped = stripTerminalControls(redactActiveSecrets(typeof message === "string" ? message : String(message)));
+  const sanitized = redactAssignments(redactActiveSecrets(stripped));
+  return sanitized.length <= MAX_LOG_CHARS ? sanitized : sanitized.slice(0, MAX_LOG_CHARS) + " [truncated]";
 }
 
 export const log = (message: LogMessage, level: LogLevel = "info", options: LogOptions = {}): void => {
