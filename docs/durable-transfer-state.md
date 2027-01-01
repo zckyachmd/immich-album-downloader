@@ -16,7 +16,7 @@ This extends the original-transfer contract. The active downloader now uses a pr
 - Different lexical destination aliases have conservative separate state scopes unless identical configuration; lock converges on canonical root. Credential rotations/other profiles do not inherit old proofs. No automatic old DB/media migration. Users should use the same selected scope to reconcile.
 - Portable filesystem API does not defend against an adversarial same-UID process modifying paths exactly between identity check and link/unlink. Non-owned/unrecognized temp files are never glob-deleted. The lock is for cooperative invocations; it is not a security boundary for other apps.
 - No byte-range resume, no historical media deletion, no remote checksum assumption; `local-only` means locally recorded original bytes matched, not that server content remained unchanged.
-- P4c provides read-only status/history/verify visibility as described below. Explicit conflict resolution and exact job-ID resume remain follow-up work. P4d implements explicit history-only legacy import and consistent backup/restore as described below. The old unscoped legacy database flags remain disabled.
+- P4c provides read-only status/history/verify visibility as described below. P4e adds exact job-ID resume and explicit conflict acknowledgment; no unknown files are adopted or overwritten. P4d implements explicit history-only legacy import and consistent backup/restore as described below. The old unscoped legacy database flags remain disabled.
 
 
 ## P4c read-only commands
@@ -60,4 +60,23 @@ immich-album-downloader --profile home state restore --from /absolute/private-ba
 - Schema v2 adds legacy import history (separate from canonical job/intent/proof tables). Local verification never credits imported history as verified, even if the old row reported downloaded. Imported rows are visible in transfer status and paginated state imports.
 - Backup uses native SQLite backup against the existing-lock protected snapshot, including a pending crash WAL when present, then validates scope/schema/integrity and publishes a new private file with exclusive link. No raw DB/WAL independent copy of an active ledger is presented as backup. Output path must have an existing safe parent outside application config/state/cache.
 - Restore only accepts exact profile/server/credential/destination scope. Existing destination must be available. Preview token binds source and current journal hashes; changed state requires another preview. Replacing an existing clean journal always needs a separate verified no-overwrite pre-backup; if pre-backup fails, original remains. Pending target SQLite sidecars are refusal conditions, never deleted. After validated source staging and final identity check, atomic rename replaces only the selected journal; missing journal uses exclusive link. Existing originals are never moved or deleted. All restored local proof is historical until `verify` re-checks actual bytes.
-- State reset, exact job-ID resume and explicit conflict-resolution workflow remain separate; no broad purge or automatic media adoption. Actual power-loss, NAS/network filesystem and Windows behavior still require platform qualification.
+- P4e adds explicit scoped state reset and exact resume. Cache/all reset, broad purge and automatic media adoption remain disabled. Actual power-loss, NAS/network filesystem and Windows behavior still require platform qualification.
+
+
+## P4e exact resume and safe reset
+
+```sh
+# A partial download JSON reports jobId; history can also find the ID.
+immich-album-downloader --profile home resume <job-id>
+# Reset preview is read-only, apply requires independent backup and exact plan hash.
+immich-album-downloader --profile home state reset
+immich-album-downloader --profile home state reset --apply --yes --plan-hash <planHash> --backup-to /absolute/private-backups/before-reset.sqlite
+# Inspect and acknowledge a conflict without deleting or adopting any file.
+immich-album-downloader --profile home state conflicts
+immich-album-downloader --profile home state acknowledge-conflict <intent-id>
+immich-album-downloader --profile home state acknowledge-conflict <intent-id> --apply --yes --plan-hash <planHash>
+```
+
+- Journal schema v3 records original selection policy and limit bytes, per-item known size, source identity/path and parent job ID. Exact resume re-enumerates the current accessible album memberships before writing, then compares original unresolved items under one destination lock. Newly added members are ignored, removed members/changed identity/path/previously known size fail closed; original size limit remains in effect. Existing qualified local proof is re-hashed and skipped, never overwritten. A completed job with no unresolved items returns a no-op without network. Original run stays immutable in history; child job references it. Pre-v3 jobs or jobs that recorded missing count without IDs lack exact policy/provenance and cannot be resumed by ID; use a new explicit selection. Opaque remote metadata remains insufficient to prove unchanged remote bytes.
+- Scoped state reset changes only the selected clean transfer journal. It previews job/proof/intent/import counts, requires exact unchanged plan, explicit yes and new independent verified backup. Atomic move to a freshly created private archive directory retains original journal too. It does not remove profiles, credentials, media, historical backups or lock metadata. Pending sidecars refuse reset rather than deleting state. After reset previously downloaded originals are unverified and blocked from overwrite until the exact scoped ledger is restored/re-verified or user chooses a new destination. Cache/all reset remains disabled.
+- Conflicts are never automatically adopted. Acknowledgment via exact token and explicit yes only removes a global journal write block; original changed/conflicting files are preserved and the affected item remains unresolved. Verify stays unsuccessful until the latest relevant item is genuinely resolved. User may independently move a conflicting original outside the destination and then resume; no CLI file removal/override option is provided. Acknowledged conflict remains in history; a later valid fresh transfer can resolve the item. Unknown original content and unmatched old temporary files remain untouched.

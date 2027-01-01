@@ -17,6 +17,7 @@ export interface CliArgs {
   "save-config": boolean;
   force: boolean;
   "resume-failed": boolean;
+  "resume-job"?: string;
   verbose: boolean;
   "cleanup-db"?: number;
   "cleanup-db-all": boolean;
@@ -51,7 +52,9 @@ export interface ImmichAlbum {
 
 /** Counts describe selected album memberships, not unique server assets. */
 export interface DownloadRunResult {
-  mode: "dry-run" | "download" | "resume-failed";
+  mode: "dry-run" | "download" | "resume-failed" | "resume-job";
+  jobId?:string;
+  resumedFrom?:string;
   status: "planned" | "complete" | "incomplete";
   selectedAlbums: number;
   processedAlbums: number;

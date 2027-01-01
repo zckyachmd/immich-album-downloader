@@ -25,6 +25,8 @@ export const markDatabaseLoaded = () => {
 };
 
 const validateFlags = (options: CliArgs): void => {
+  if(options["resume-job"]&&(!options.album?.length||options.all||options.only||options.exclude||options.force||options["dry-run"]||options["resume-failed"]||options["limit-size"]!==undefined))
+    throw new ValidationError("Exact resume cannot be combined with a changed selection or policy.","resume-job");
   if ([options.all, Boolean(options.only), Boolean(options.exclude), Boolean(options.album?.length)].filter(Boolean).length > 1) {
     throw new ValidationError("Choose only one album selection mode.", "album-selection");
   }
@@ -162,10 +164,12 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
   log(`-- Output directory: ${resolvedOutputDir}${options.output ? " (CLI)" : " (resolved configuration)"}`);
   if (options.force) log("Force requests a fresh copy; protected existing originals are never overwritten. Choose a new destination.");
 
-  if (!albums.length) throw new ValidationError("No albums found for this account.", "album-selection");
+  if (!albums.length) { if(options["resume-job"])throw new AppError("Original resume album is no longer accessible","RESUME_SOURCE_CHANGED"); throw new ValidationError("No albums found for this account.", "album-selection"); }
 
   const sortedAlbums = albums.sort((a, b) => a.albumName.localeCompare(b.albumName));
-  const targets = await selectTargets(options, sortedAlbums);
+  let targets:ImmichAlbum[];
+  try{targets=await selectTargets(options,sortedAlbums);}
+  catch(error){if(options["resume-job"])throw new AppError("Original resume album is no longer accessible","RESUME_SOURCE_CHANGED");throw error;}
   if (!targets.length) throw new ValidationError("No albums matched the selection.", "album-selection");
 
   // Complete every selected membership before touching any output. A partial album is not success.
@@ -185,7 +189,8 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
   }
 
   const aggregate: DownloadRunResult = {
-    mode: options["dry-run"] ? "dry-run" : options["resume-failed"] ? "resume-failed" : "download",
+    mode: options["dry-run"] ? "dry-run" : options["resume-job"] ? "resume-job" : options["resume-failed"] ? "resume-failed" : "download",
+    resumedFrom:options["resume-job"],
     status: "incomplete", selectedAlbums: targets.length, processedAlbums: 0, completedAlbums: 0,
     remainingAlbums: targets.length, membershipCount, planned: 0, downloaded: 0, skipped: 0,
     failed: 0, filtered: 0, localVerified: 0, localOnlyDownloaded: 0,
@@ -197,6 +202,7 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     if (complete) aggregate.completedAlbums++;
   };
   const execute = async (job?: JobScope): Promise<DownloadRunResult> => {
+  if(job)aggregate.jobId=job.jobId;
   for (const [i, album] of targets.entries()) {
     if (cancellationToken.isCancelled()) {
       logWarn(`\n⚠️  Download cancelled. Processed ${i}/${targets.length} album(s).`);
@@ -284,5 +290,5 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
   return withTransferJob(targets,resolvedOutputDir,!!options["resume-failed"],async job=>{
     const result=await execute(job);
     return {result,complete:result.status==="complete"};
-  });
+  },{resumeJobId:options["resume-job"],limitBytes:options["limit-size"]===undefined?undefined:Math.floor(options["limit-size"]*1024*1024)});
 };

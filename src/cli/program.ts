@@ -10,9 +10,9 @@ import { normalizeBaseUrl, ProfileStore, validateApiKey, type Profile } from "..
 import { explicitCredential, type CredentialOptions } from "../config/credentials";
 import { resolveRuntimeConfig, type RuntimeOptions } from "../config/runtime";
 import { executeDownload } from "../app";
-import { JournalIntegrityError, transferStatus, transferHistory, verifyTransferProofs } from "../lib/journalRead";
+import { JournalIntegrityError, transferStatus, transferHistory, verifyTransferProofs, exactResumeSelection } from "../lib/journalRead";
 import { id as checkedAlbumId } from "../immich/contracts/normalize";
-import { migrateLegacyState, backupTransferState, restoreTransferState, listLegacyImports } from "../lib/stateMaintenance";
+import { migrateLegacyState, backupTransferState, restoreTransferState, listLegacyImports, resetTransferState, listTransferConflicts, acknowledgeTransferConflict } from "../lib/stateMaintenance";
 import type { AppConfig } from "../lib/config";
 import type { CliArgs } from "../lib/types";
 
@@ -42,7 +42,7 @@ export function exitFor(error: unknown): number {
   if (error instanceof ConfigurationError || getErrorCode(error) === "VALIDATION_ERROR" || error instanceof CommanderError) return 2;
   const code = getErrorCode(error);
   if (code === "UNSUPPORTED_IMMICH_VERSION") return 4;
-  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR") return 5;
+  if (code === "IMMICH_INCOMPLETE" || code === "IMMICH_CONTRACT_ERROR" || code === "INTEGRITY_ERROR" || code === "RESUME_SOURCE_CHANGED" || code === "RESUME_POLICY_UNAVAILABLE") return 5;
   if (code === "NETWORK_ERROR") return 6;
   if (code === "API_ERROR") {
     const status = (error as { statusCode?: number }).statusCode;
@@ -87,7 +87,10 @@ function fail(command: string, error: unknown, json: boolean): number {
     : reasonCode === "STATE_DESTINATION_EXISTS" ? "Backup path already exists; nothing overwritten."
     : reasonCode === "STATE_PLAN_CHANGED" ? "State changed after preview. Run preview again."
     : reasonCode === "STATE_UNSAFE" ? "State source, destination or schema could not be safely verified."
-    : reasonCode === "STATE_IMPORT_NOT_FOUND" ? "Legacy import not found in this scope." : message;
+    : reasonCode === "STATE_IMPORT_NOT_FOUND" ? "Legacy import not found in this scope."
+    : reasonCode === "STATE_CONFLICT_NOT_FOUND" ? "Conflict not found in this scope."
+    : reasonCode === "RESUME_SOURCE_CHANGED" ? "Original job membership, path or known asset metadata changed. No new transfer started."
+    : reasonCode === "RESUME_POLICY_UNAVAILABLE" ? "Original job policy or missing members were not recorded. Start a new explicit selection." : message;
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command, status: "error", code, reasonCode, message: guidance, ...(outcome ? { data: safeResult(outcome) } : {}) }));
   else { console.error(guidance); if(outcome) console.error(JSON.stringify(safeResult(outcome),null,2)); }
   return code;
@@ -298,6 +301,16 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       configureLogging({ secrets: [config.apiKey] });
       return executeDownload(downloadArgs({ ...opts, output: config.defaultOutput }), config);
     })());
+  baseCommand(program.command("resume <job-id>").description("Resume only the unresolved originals from an exact prior transfer job"))
+    .option("-c, --concurrency <n>","",positive).option("-r, --max-retries <n>","",positive)
+    .action(async (jobId:string,_opts,cmd)=>execute("resume",async()=>{
+      const opts=allOptions<DownloadOptions>(cmd);
+      if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(jobId))throw new ConfigurationError("A valid transfer job UUID is required.");
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      const plan=await exactResumeSelection(config.defaultOutput,jobId);
+      if(!plan.planned)return {mode:"resume-job",status:"complete",resumedFrom:jobId,planned:0,downloaded:0,skipped:0,failed:0,selectedAlbums:0,processedAlbums:0,completedAlbums:0,remainingAlbums:0,membershipCount:0,filtered:0,localVerified:0,localOnlyDownloaded:0};
+      return executeDownload({...downloadArgs({...opts,album:plan.albumIds,output:config.defaultOutput}),"resume-job":jobId},config);
+    })());
   const state=program.command("state").description("Explicit local transfer-state maintenance; media preserved");
   baseCommand(state.command("migrate").description("Preview or explicitly import old SQLite history, never file proofs"))
     .requiredOption("--from <absolute-file>","closed private legacy downloads.db")
@@ -329,8 +342,29 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
       return restoreTransferState(config.defaultOutput,opts.from,opts);
     })());
+  baseCommand(state.command("reset").description("Preview or explicitly archive and reset only local transfer state"))
+    .option("--apply").option("--yes").option("--plan-hash <sha256>").option("--backup-to <absolute-file>","independent verified backup required")
+    .action(async (_opts,cmd)=>execute("state reset",async()=>{
+      const opts=allOptions<RuntimeOptions & {apply?:boolean;yes?:boolean;planHash?:string;backupTo?:string}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return resetTransferState(config.defaultOutput,opts);
+    })());
+  baseCommand(state.command("conflicts").description("List journal conflicts; no file mutation"))
+    .option("--limit <n>","records per page",positive,20).option("--offset <n>","offset",positive,0)
+    .action(async (_opts,cmd)=>execute("state conflicts",async()=>{
+      const opts=allOptions<RuntimeOptions & {limit:number;offset:number}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return listTransferConflicts(config.defaultOutput,opts.limit,opts.offset);
+    })());
+  baseCommand(state.command("acknowledge-conflict <intent-id>").description("Acknowledge only a journal block; preserve files and leave proof unverified"))
+    .option("--apply").option("--yes").option("--plan-hash <sha256>")
+    .action(async (id:string,_opts,cmd)=>execute("state acknowledge-conflict",async()=>{
+      const opts=allOptions<RuntimeOptions & {apply?:boolean;yes?:boolean;planHash?:string}>(cmd);
+      const config=await resolveRuntimeConfig(opts,store);configureLogging({secrets:[config.apiKey]});
+      return acknowledgeTransferConflict(config.defaultOutput,id,opts);
+    })());
   program.command("reset <scope>").option("--yes").action(async (scope: string, _opts, cmd) => execute("reset", () => {
-    if (scope !== "config") throw new ConfigurationError("State/cache/all reset is deferred until the verified job-state migration. No files changed.");
+    if (scope !== "config") throw new ConfigurationError("Use state reset for scoped transfer history only. Cache/all reset remains disabled. No files changed.");
     const opts = allOptions<{ yes?: boolean }>(cmd);
     requireYes(opts.yes);
     store.remove(selected(store, opts).name);
@@ -349,7 +383,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       return 0;
     }
     const legacyFlags = ["--all", "-a", "--only", "--exclude", "-e", "--dry-run", "-d", "--resume-failed", "-R"];
-    const explicit = ["profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "state", "reset"];
+    const explicit = ["profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "resume", "state", "reset"];
     const input = argv[0].startsWith("-") && argv.some(a => legacyFlags.includes(a)) && !argv.some(a => explicit.includes(a))
       ? ["download", ...argv] : argv;
     await program.parseAsync(input, { from: "user" });

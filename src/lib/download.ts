@@ -13,7 +13,7 @@ import { acquireDestinationLock } from "./destinationLock";
 import { TransferState, plannedOriginal, type PlannedOriginal } from "./transferState";
 
 interface AlbumPlan { entries: { asset: ImmichAsset; request: PlannedOriginal; name: string }[]; missing: number; albumName: string }
-export interface JobScope { state: TransferState; jobId: string; plans: ReadonlyMap<string, AlbumPlan> }
+export interface JobScope { state: TransferState; jobId: string; plans: ReadonlyMap<string, AlbumPlan>; limitBytes?:number }
 export interface DownloadOptions {
   force?: boolean;
   resumeFailed?: boolean;
@@ -47,21 +47,29 @@ function errorLabel(error: unknown): string {
   return error instanceof AppError ? error.code : "UNEXPECTED_TRANSFER_ERROR";
 }
 
-function makeAlbumPlan(album: ImmichAlbum, state: TransferState, resume: boolean): AlbumPlan {
+function makeAlbumPlan(album: ImmichAlbum, state: TransferState, resume: boolean, exact?:PlannedOriginal[]): AlbumPlan {
   if (!Array.isArray(album.assets)) throw new TransferError("Album membership must be enumerated before downloading", "INCOMPLETE_MEMBERSHIP");
   const names = assetComponents(album.assets), albumName = albumComponent(album.albumName,album.id);
-  const failed = resume ? state.failed(album.id) : undefined;
+  const failed = exact ? new Set(exact.map(item=>item.assetId)) : resume ? state.failed(album.id) : undefined;
   const visible = new Set(album.assets.map(asset=>asset.id));
   const entries = album.assets.filter(asset=>!failed || failed.has(asset.id)).map(asset=>{
     const name=names.get(asset.id)!;
-    return {asset,name,request:plannedOriginal(album.id,asset,albumName,name)};
+    return {asset,name,request:plannedOriginal(album.id,asset,albumName,name,expectedSize(asset))};
   });
   const missing = failed ? [...failed].filter(id=>!visible.has(id)).length : 0;
+  if(exact){
+    const original=new Map(exact.map(item=>[item.assetId,item]));
+    if(missing||entries.some(({request})=>{
+      const before=original.get(request.assetId);
+      return !before||before.relative!==request.relative||before.sourceIdentity!==request.sourceIdentity||
+        (before.expectedSize!==undefined&&before.expectedSize!==request.expectedSize);
+    }))throw new TransferError("Original resume membership or metadata changed; no new transfer started","RESUME_SOURCE_CHANGED");
+  }
   return {entries,missing,albumName};
 }
 
 /** Complete enumeration occurs before this boundary. One lock covers all selected albums. */
-export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: string, resume: boolean, execute: (job: JobScope)=>Promise<{ result: T; complete: boolean }>): Promise<T> {
+export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: string, resume: boolean, execute: (job: JobScope)=>Promise<{ result: T; complete: boolean }>, policy:{limitBytes?:number;resumeJobId?:string}={}): Promise<T> {
   const controller=new AbortController();
   const unsubscribe=cancellationToken.onCancel(()=>controller.abort());
   if(cancellationToken.isCancelled()) controller.abort();
@@ -74,9 +82,14 @@ export async function withTransferJob<T>(albums: ImmichAlbum[], outputDir: strin
     await state.recover();
     cancellationToken.throwIfCancelled();
     if(new Set(albums.map(album=>album.id)).size!==albums.length) throw new TransferError("Duplicate album selection","DUPLICATE_MEMBERSHIP");
-    const plans=new Map(albums.map(album=>[album.id,makeAlbumPlan(album,state!,resume)]));
-    jobId=await state.start([...plans.values()].flatMap(plan=>plan.entries.map(e=>e.request)),{selectedAlbums:albums.length,missing:[...plans.values()].reduce((n,p)=>n+p.missing,0),resume});
-    const outcome=await execute({state,jobId,plans});
+    const exact=policy.resumeJobId?state.resumePlan(policy.resumeJobId):undefined;
+    const byAlbum=new Map<string,PlannedOriginal[]>();
+    for(const item of exact?.items??[]){const items=byAlbum.get(item.albumId)??[];items.push(item);byAlbum.set(item.albumId,items);}
+    if(exact&&[...byAlbum.keys()].some(id=>!albums.some(album=>album.id===id)))throw new TransferError("Original resume album is no longer in the selected membership","RESUME_SOURCE_CHANGED");
+    const limitBytes=exact?exact.limitBytes:policy.limitBytes;
+    const plans=new Map(albums.map(album=>[album.id,makeAlbumPlan(album,state!,resume,exact?(byAlbum.get(album.id)??[]):undefined)]));
+    jobId=await state.start([...plans.values()].flatMap(plan=>plan.entries.map(e=>e.request)),{selectedAlbums:albums.length,missing:[...plans.values()].reduce((n,p)=>n+p.missing,0),resume,limitBytes,resumeJobId:policy.resumeJobId});
+    const outcome=await execute({state,jobId,plans,limitBytes});
     await state.finish(jobId,outcome.complete?"complete":"incomplete");
     return outcome.result;
   } catch (error) {
@@ -115,8 +128,9 @@ export async function downloadAlbum(
   if (!options.job) return withTransferJob([album],outputDir,!!options.resumeFailed,async job=>{
     const result=await downloadAlbum(album,job.state.lock.root,{...options,job});
     return {result,complete:result.failed===0};
-  });
+  },{limitBytes:limit});
   const {state,jobId,plans}=options.job;
+  limit=options.job.limitBytes;
   const plan=plans.get(album.id);
   if (!plan) throw new TransferError("Album missing from durable plan","TRANSFER_STATE");
   const assets=plan.entries;

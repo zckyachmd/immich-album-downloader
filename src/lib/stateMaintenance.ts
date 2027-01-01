@@ -68,7 +68,7 @@ function checkIntegrity(db:DatabaseSync){
 interface Scope { root:string; id:string }
 function validateJournal(db:DatabaseSync,scope:Scope){
   if(db.prepare("PRAGMA application_id").get()?.application_id!==TRANSFER_JOURNAL_APPLICATION_ID||
-    ![1,2].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unsafe();
+    ![1,2,3].includes(Number(db.prepare("PRAGMA user_version").get()?.user_version)))throw unsafe();
   const row=db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
   if(row?.root!==scope.root||row?.scope_id!==scope.id)throw new AppError("Backup belongs to a different profile, credential or destination scope.","STATE_SCOPE_MISMATCH");
   const version=Number(db.prepare("PRAGMA user_version").get()?.user_version);
@@ -79,7 +79,8 @@ function validateJournal(db:DatabaseSync,scope:Scope){
     intents:["id","job_id","album_id","asset_id","relative","temp_relative","parent_dev","parent_ino","temp_dev","temp_ino","bytes","sha256","verification","status","updated_ms"],
     proofs:["album_id","asset_id","relative","source_identity","bytes","sha256","verification","intent_id","verified_ms"],
   };
-  if(version===2){expected.legacy_imports=["source_hash","imported_ms","total"];expected.legacy_records=["source_hash","album_id","asset_id","reported_status","reported_ms"];}
+  if(version>=2){expected.legacy_imports=["source_hash","imported_ms","total"];expected.legacy_records=["source_hash","album_id","asset_id","reported_status","reported_ms"];}
+  if(version>=3){expected.jobs.push("plan_version","limit_bytes","resumed_from");expected.items.push("expected_size");expected.intents.push("acknowledged_ms");}
   const tables=db.prepare("SELECT name,type,sql FROM sqlite_master WHERE type IN ('table','view','trigger') AND name NOT LIKE 'sqlite_%'").all();
   if(tables.length!==Object.keys(expected).length)throw unsafe();
   for(const table of tables){
@@ -239,7 +240,7 @@ export async function listLegacyImports(output:string,sourceHash:string|undefine
   if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1_000_000||
     (sourceHash!==undefined&&!/^[a-f0-9]{64}$/.test(sourceHash)))throw new ConfigurationError("Invalid legacy import selection or pagination.");
   const result=await withReadJournal(output,({db})=>{
-    if(db.prepare("PRAGMA user_version").get()?.user_version!==2)return undefined;
+    if(Number(db.prepare("PRAGMA user_version").get()?.user_version)<2)return undefined;
     if(sourceHash){
       const imported=db.prepare("SELECT imported_ms,total FROM legacy_imports WHERE source_hash=?").get(sourceHash);
       if(!imported)throw new AppError("Legacy import not found in this scope.","STATE_IMPORT_NOT_FOUND");
@@ -253,4 +254,65 @@ export async function listLegacyImports(output:string,sourceHash:string|undefine
   });
   if(!result&&sourceHash)throw new AppError("Legacy import not found in this scope.","STATE_IMPORT_NOT_FOUND");
   return result??{total:0,verification:"unverified-legacy",limit,offset,imports:[]};
+}
+
+export async function resetTransferState(output:string,options:PlanOptions&{backupTo?:string}){
+  const target=path.join(runtimeStateDirectory(),"transfer-journal.sqlite");
+  if(!(await stat(target))){await sidecars(target);return {state:"empty",mediaChanged:false,credentialsChanged:false};}
+  const scope=await scopeFor(output);
+  const lock=await acquireDestinationLock(output,{existingOnly:true});
+  let snapshot:Snapshot|undefined;
+  try{
+    snapshot=await offlineSnapshot(target);
+    validateSnapshot(snapshot.path,scope);
+    const db=immutable(snapshot.path);
+    let details;
+    try{details={jobs:Number(db.prepare("SELECT COUNT(*) n FROM jobs").get()?.n),proofs:Number(db.prepare("SELECT COUNT(*) n FROM proofs").get()?.n),
+      unresolvedIntents:Number(db.prepare("SELECT COUNT(*) n FROM intents WHERE status IN ('opening','opened','prepared','settled','conflict')").get()?.n),
+      legacyRecords:Number(db.prepare("PRAGMA user_version").get()?.user_version)>=2?Number(db.prepare("SELECT COUNT(*) n FROM legacy_records").get()?.n):0};}
+    finally{db.close();}
+    const planHash=digest(JSON.stringify(["reset-v1",scope.id,scope.root,snapshot.hash]));
+    const plan={planHash,...details,mediaChanged:false,credentialsChanged:false,existingFilesBecomeUnverified:true};
+    if(!options.apply)return {...plan,state:"preview"};
+    requirePlan(options.yes,options.planHash,planHash);
+    if(!options.backupTo)throw new ConfigurationError("A separate new absolute --backup-to path is required.");
+    const prior=snapshot;
+    const backupResult=await publishBackup(options.backupTo,scope,file=>fs.copyFile(prior.path,file,constants.COPYFILE_EXCL));
+    await lock.assertHeld();await sidecars(target);
+    const current=await stat(target);if(!current||!sameFile(prior.sourceInfo,current))throw new AppError("State changed after reset preview.","STATE_PLAN_CHANGED");
+    // Exclusive private archive directory makes the atomic rename no-clobber, without a
+    // hard-link/unlink crash window that would leave the active database multiply linked.
+    const archive=await fs.mkdtemp(path.join(path.dirname(target),".reset-"));
+    await fs.rename(target,path.join(archive,"transfer-journal.sqlite"));
+    await syncDirectory(archive);await syncDirectory(path.dirname(target));
+    return {...plan,state:"reset",backup:backupResult,archiveRetained:true};
+  }finally{try{await snapshot?.dispose();}finally{lock.release();}}
+}
+type ConflictView = {id:string;jobId:string;albumId:string;assetId:string;path:string;updatedMs:number;acknowledgedMs:number|null};
+function conflictRows(db:DatabaseSync,id:string|undefined,limit=20,offset=0):ConflictView[]{
+  const column=Number(db.prepare("PRAGMA user_version").get()?.user_version)>=3?"acknowledged_ms":"NULL AS acknowledged_ms";
+  const sql="SELECT id,job_id,album_id,asset_id,relative,updated_ms,"+column+" FROM intents WHERE status='conflict'"+(id?" AND id=?":"")+" ORDER BY updated_ms DESC,id LIMIT ? OFFSET ?";
+  const rows=db.prepare(sql).all(...(id?[id]:[]),limit,offset);
+  return rows.map(r=>({id:String(r.id),jobId:String(r.job_id),albumId:String(r.album_id),assetId:String(r.asset_id),path:String(r.relative),updatedMs:Number(r.updated_ms),acknowledgedMs:r.acknowledged_ms===null?null:Number(r.acknowledged_ms)}));
+}
+export async function listTransferConflicts(output:string,limit:number,offset:number){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0||offset>1_000_000)throw new ConfigurationError("Invalid conflict pagination.");
+  return await withReadJournal(output,({db})=>({total:Number(db.prepare("SELECT COUNT(*) n FROM intents WHERE status='conflict'").get()?.n),limit,offset,conflicts:conflictRows(db,undefined,limit,offset)}))??{total:0,limit,offset,conflicts:[]};
+}
+export async function acknowledgeTransferConflict(output:string,id:string,options:PlanOptions){
+  if(!uuid.test(id))throw new ConfigurationError("A valid conflict intent UUID is required.");
+  const row=await withReadJournal(output,({db})=>conflictRows(db,id,1)[0]);
+  if(!row)throw new AppError("Conflict not found in the selected scope.","STATE_CONFLICT_NOT_FOUND");
+  const planHash=digest(JSON.stringify(["acknowledge-conflict-v1",scopeId(),row]));
+  const plan={planHash,conflict:row,mediaChanged:false,proofAdopted:false,stillUnverified:true};
+  if(!options.apply)return {...plan,state:"preview"};
+  requirePlan(options.yes,options.planHash,planHash);
+  if(row.acknowledgedMs!==null)return {...plan,state:"already-acknowledged"};
+  const lock=await acquireDestinationLock(output,{existingOnly:true});
+  let state:TransferState|undefined;
+  try{
+    state=await TransferState.open(lock);
+    await state.acknowledgeConflict(id,row.updatedMs);
+    return {...plan,state:"acknowledged"};
+  }finally{try{state?.close();}finally{lock.release();}}
 }

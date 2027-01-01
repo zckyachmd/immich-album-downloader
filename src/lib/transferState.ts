@@ -15,6 +15,7 @@ export interface PlannedOriginal {
   assetId: string;
   relative: string;
   sourceIdentity: string;
+  expectedSize?: number;
 }
 type ItemStatus = "planned" | "transferring" | "committed" | "local_verified" | "filtered" | "failed" | "interrupted" | "conflict";
 type JobStatus = "running" | "complete" | "incomplete" | "cancelled" | "interrupted";
@@ -24,7 +25,7 @@ interface IntentRow {
   parent_dev: number; parent_ino: number; temp_dev: number | null; temp_ino: number | null;
   bytes: number | null; sha256: string | null; verification: string | null; status: IntentState;
 }
-interface ItemRow { relative: string; source_identity: string; status: ItemStatus }
+interface ItemRow { relative: string; source_identity: string; status: ItemStatus; expected_size:number|null }
 const fail = () => new AppError("Durable transfer state could not be safely established or updated", "TRANSFER_STATE");
 const conflict = () => new AppError("Transfer journal contains an unresolved destination conflict", "TRANSFER_CONFLICT");
 const now = () => Date.now();
@@ -41,8 +42,8 @@ async function lstat(file: string) {
 function sourceIdentity(asset: { id: string; checksum?: string }, filename: string): string {
   return createHash("sha256").update(JSON.stringify([asset.id, filename, asset.checksum ?? null])).digest("hex");
 }
-export const plannedOriginal = (albumId: string, asset: { id: string; checksum?: string }, albumName: string, filename: string): PlannedOriginal =>
-  ({ albumId, assetId: asset.id, relative: relativePath(path.join(albumName, filename)), sourceIdentity: sourceIdentity(asset, filename) });
+export const plannedOriginal = (albumId: string, asset: { id: string; checksum?: string }, albumName: string, filename: string, expectedSize?:number): PlannedOriginal =>
+  ({ albumId, assetId: asset.id, relative: relativePath(path.join(albumName, filename)), sourceIdentity: sourceIdentity(asset, filename), expectedSize });
 
 export class TransferState {
   private constructor(private readonly db: DatabaseSync, readonly lock: DestinationLock) {}
@@ -92,18 +93,28 @@ export class TransferState {
         db.prepare("INSERT INTO scope VALUES(1,?,?)").run(lock.root,scopeId);
         db.exec("COMMIT");
       } else {
-        if ((version !== 1 && version !== 2) || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
+        if (![1,2,3].includes(Number(version)) || marker !== TRANSFER_JOURNAL_APPLICATION_ID) throw fail();
         const scope = db.prepare("SELECT root,scope_id FROM scope WHERE id=1").get();
         if (scope?.root !== lock.root || scope?.scope_id !== scopeId) throw fail();
         db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
       }
-      if(version!==2){
+      if(Number(version)<2){
         db.exec(`BEGIN IMMEDIATE;
           CREATE TABLE legacy_imports(source_hash TEXT PRIMARY KEY, imported_ms INTEGER NOT NULL, total INTEGER NOT NULL);
           CREATE TABLE legacy_records(source_hash TEXT NOT NULL REFERENCES legacy_imports(source_hash), album_id TEXT NOT NULL, asset_id TEXT NOT NULL,
             reported_status TEXT NOT NULL CHECK(reported_status IN ('downloaded','failed','skip')), reported_ms INTEGER,
             PRIMARY KEY(source_hash,album_id,asset_id));
           PRAGMA user_version=2;
+          COMMIT;`);
+      }
+      if(Number(version)<3){
+        db.exec(`BEGIN IMMEDIATE;
+          ALTER TABLE jobs ADD COLUMN plan_version INTEGER NOT NULL DEFAULT 2;
+          ALTER TABLE jobs ADD COLUMN limit_bytes INTEGER;
+          ALTER TABLE jobs ADD COLUMN resumed_from TEXT REFERENCES jobs(id);
+          ALTER TABLE items ADD COLUMN expected_size INTEGER;
+          ALTER TABLE intents ADD COLUMN acknowledged_ms INTEGER;
+          PRAGMA user_version=3;
           COMMIT;`);
       }
       return new TransferState(db, lock);
@@ -116,8 +127,8 @@ export class TransferState {
     catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
   private item(jobId: string, request: PlannedOriginal): ItemRow {
-    const row = this.db.prepare("SELECT relative,source_identity,status FROM items WHERE job_id=? AND album_id=? AND asset_id=?").get(jobId,request.albumId,request.assetId) as unknown as ItemRow | undefined;
-    if (!row || row.relative !== request.relative || row.source_identity !== request.sourceIdentity) throw fail();
+    const row = this.db.prepare("SELECT relative,source_identity,status,expected_size FROM items WHERE job_id=? AND album_id=? AND asset_id=?").get(jobId,request.albumId,request.assetId) as unknown as ItemRow | undefined;
+    if (!row || row.relative !== request.relative || row.source_identity !== request.sourceIdentity || row.expected_size !== (request.expectedSize??null)) throw fail();
     return row;
   }
   async importLegacy(sourceHash:string,records:LegacyHistoryRecord[]):Promise<{ imported:number; alreadyImported:boolean }>{
@@ -132,13 +143,13 @@ export class TransferState {
       return {imported:records.length,alreadyImported:false};
     });
   }
-  async start(items: PlannedOriginal[], metadata: {selectedAlbums: number; missing: number; resume: boolean}): Promise<string> {
+  async start(items: PlannedOriginal[], metadata: {selectedAlbums: number; missing: number; resume: boolean; limitBytes?:number; resumeJobId?:string}): Promise<string> {
     await this.lock.assertHeld();
     const id = randomUUID();
     this.transaction(() => {
-      this.db.prepare("INSERT INTO jobs VALUES(?,?,NULL,'running',?,?,?,?)").run(id,now(),metadata.selectedAlbums,items.length+metadata.missing,metadata.missing,metadata.resume?"resume-failed":"download");
-      const insert = this.db.prepare("INSERT INTO items VALUES(?,?,?,?,?,'planned',NULL,?)");
-      for (const item of items) insert.run(id,item.albumId,item.assetId,relativePath(item.relative),item.sourceIdentity,now());
+      this.db.prepare("INSERT INTO jobs(id,started_ms,ended_ms,status,selected_albums,planned_count,missing_count,mode,plan_version,limit_bytes,resumed_from) VALUES(?,?,NULL,'running',?,?,?,?,3,?,?)").run(id,now(),metadata.selectedAlbums,items.length+metadata.missing,metadata.missing,metadata.resume||metadata.resumeJobId?"resume-failed":"download",metadata.limitBytes??null,metadata.resumeJobId??null);
+      const insert = this.db.prepare("INSERT INTO items(job_id,album_id,asset_id,relative,source_identity,status,error_code,updated_ms,expected_size) VALUES(?,?,?,?,?,'planned',NULL,?,?)");
+      for (const item of items) insert.run(id,item.albumId,item.assetId,relativePath(item.relative),item.sourceIdentity,now(),item.expectedSize??null);
     });
     return id;
   }
@@ -155,6 +166,12 @@ export class TransferState {
     const row = this.item(jobId,request);
     if (["committed","local_verified","filtered"].includes(row.status)) throw fail();
     this.db.prepare("UPDATE items SET status=?,error_code=?,updated_ms=? WHERE job_id=? AND album_id=? AND asset_id=?").run(status,reason,now(),jobId,request.albumId,request.assetId);
+  }
+  resumePlan(jobId:string):ExactResumePlan {return queryExactResumePlan(this.db,jobId);}
+  async acknowledgeConflict(intentId:string,expectedUpdate:number):Promise<void>{
+    await this.lock.assertHeld();
+    if(Number(this.db.prepare("UPDATE intents SET acknowledged_ms=?,updated_ms=? WHERE id=? AND status='conflict' AND acknowledged_ms IS NULL AND updated_ms=?").run(now(),now(),intentId,expectedUpdate).changes)!==1)
+      throw new AppError("Conflict changed after preview.","STATE_PLAN_CHANGED");
   }
   failed(albumId: string): Set<string> {
     // Most recent item wins; durable proof is a separate relation and never lost.
@@ -277,6 +294,21 @@ export class TransferState {
       this.db.exec("UPDATE items SET status='interrupted',error_code='TRANSFER_INTERRUPTED' WHERE job_id IN (SELECT id FROM jobs WHERE status='running') AND status IN ('planned','transferring')");
       this.db.prepare("UPDATE jobs SET status=CASE WHEN missing_count=0 AND NOT EXISTS(SELECT 1 FROM items WHERE items.job_id=jobs.id AND items.status NOT IN ('committed','local_verified','filtered')) THEN 'complete' ELSE 'interrupted' END,ended_ms=? WHERE status='running'").run(now());
     });
-    if (this.db.prepare("SELECT 1 FROM intents WHERE status='conflict' LIMIT 1").get()) throw conflict();
+    if (this.db.prepare("SELECT 1 FROM intents WHERE status='conflict' AND acknowledged_ms IS NULL LIMIT 1").get()) throw conflict();
   }
+}
+
+export interface ExactResumePlan { jobId:string; limitBytes?:number; items:PlannedOriginal[] }
+export function queryExactResumePlan(db:DatabaseSync,jobId:string):ExactResumePlan{
+  const basic=db.prepare("SELECT id,missing_count FROM jobs WHERE id=?").get(jobId);
+  if(!basic)throw new AppError("Transfer job not found in this scope.","TRANSFER_JOB_NOT_FOUND");
+  if(Number(db.prepare("PRAGMA user_version").get()?.user_version)<3)throw new AppError("Original job policy was not recorded; explicitly start a new selection.","RESUME_POLICY_UNAVAILABLE");
+  const job=db.prepare("SELECT plan_version,limit_bytes,missing_count FROM jobs WHERE id=?").get(jobId);
+  if(job?.plan_version!==3||job.missing_count!==0)throw new AppError("Original job policy or missing members were not fully recorded; explicitly start a new selection.","RESUME_POLICY_UNAVAILABLE");
+  const limitBytes=job.limit_bytes===null?undefined:Number(job.limit_bytes);
+  if(limitBytes!==undefined&&(!Number.isSafeInteger(limitBytes)||limitBytes<=0))throw fail();
+  const items=db.prepare("SELECT album_id,asset_id,relative,source_identity,expected_size FROM items WHERE job_id=? AND status NOT IN ('committed','local_verified','filtered') ORDER BY album_id,asset_id").all(jobId)
+    .map(row=>({albumId:String(row.album_id),assetId:String(row.asset_id),relative:relativePath(String(row.relative)),sourceIdentity:String(row.source_identity),expectedSize:row.expected_size===null?undefined:Number(row.expected_size)}));
+  if(items.some(item=>!/^[a-f0-9]{64}$/.test(item.sourceIdentity)||(item.expectedSize!==undefined&&(!Number.isSafeInteger(item.expectedSize)||item.expectedSize<=0))))throw fail();
+  return {jobId,limitBytes,items};
 }
