@@ -11,7 +11,7 @@ This file records user-visible changes from the current rewrite onward. Maintain
 ### Documentation
 
 - Distinguish a persistent global npm installation from temporary npx execution, with short and full command examples.
-- Replaced the repository preview with an English walkthrough of the published npm 2.0.0 package; no runtime or package change.
+- Updated the English walkthrough to show actual v2.0.1 package installation, native `iad`, npx execution and synthetic CLI workflows.
 
 ## 2.0.0 — 2027-01-01
 

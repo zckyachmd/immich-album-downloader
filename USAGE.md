@@ -1,10 +1,10 @@
 # Usage guide
 
-This guide targets the **2.0.1 Node.js CLI** (release candidate). Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not the published 2.0.0. For source development, see [README](README.md).
+This guide targets the **2.0.1 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not 2.0.0. For source development, see [README](README.md).
 
 ## 1. Choose a connection
 
-After publication, install once for a persistent `iad` command, or use npx without global installation:
+Install once for a persistent `iad` command, or use npx without global installation:
 
 ```sh
 npm install -g immich-album-downloader@2.0.1

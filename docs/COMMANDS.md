@@ -1,6 +1,6 @@
 # CLI command reference
 
-This reference targets version 2.0.1 (release candidate) on Node.js 24+. `iad` is the native executable alias introduced in 2.0.1. After publication:
+This reference targets version 2.0.1 on Node.js 24+. `iad` is the native executable alias introduced in 2.0.1. Install once:
 
 ```sh
 npm install -g immich-album-downloader@2.0.1

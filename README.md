@@ -4,18 +4,17 @@
 
 Read-only album-original downloads with named server profiles, explicit credentials, no-overwrite local writes, and a durable SQLite transfer journal.
 
-> **Version 2.0.1 release candidate** adds the native `iad` command. [Version 2.0.0 is currently available on npm](https://www.npmjs.com/package/immich-album-downloader/v/2.0.0); its executable is `immich-album-downloader`. The examples below target 2.0.1 after publication. The 2.x CLI is a breaking rewrite of 1.x.
+> **Version 2.0.1** introduces the native `iad` command. See [the npm package](https://www.npmjs.com/package/immich-album-downloader) for available versions. Version 2.0.0 exposes only `immich-album-downloader`; the 2.x CLI is a breaking rewrite of 1.x.
 
 ## Quick Start
 
 Prerequisite: **Node.js 24 or newer**, with npm/npx. Choose either way to run the same CLI:
 
-**Install once for a persistent command** (after 2.0.1 is published):
+**Install once for a persistent command**:
 
 ```sh
 npm install -g immich-album-downloader@2.0.1
 iad --version
-iad setup
 ```
 
 The full command `immich-album-downloader` remains available. Update the global package with `npm install -g immich-album-downloader`; remove it with `npm uninstall -g immich-album-downloader`. Uninstalling does not delete profiles or originals. If the command is not found, ensure your npm global executable directory is on `PATH` and reopen the shell.
@@ -80,11 +79,11 @@ See every command and option: `iad --help`, `... download --help`, or [Command r
 
 ## Preview
 
-https://github.com/user-attachments/assets/e8ee70ef-6f85-4aa1-860f-be0ca74ee620
+https://github.com/user-attachments/assets/55910397-5b7b-4d38-8d52-02f0e8afdc43
 
 [Open the MP4 file separately](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
 
-The 2-minute 18-second silent English walkthrough shows selected output from the actual published npm 2.0.0 CLI, executed against an isolated synthetic fixture. It covers the verified interactive setup wizard, scripted connection options, command help, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. No real hostnames, keys, private paths or media are shown.
+The 2-minute 37-second silent English walkthrough shows selected output from the actual packed v2.0.1 CLI, executed against an isolated synthetic fixture. It demonstrates temporary npx execution, installing the native `iad` alias, the compatible long command, verified interactive setup, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. The preview was captured before npm publication using the local package archive; no real hostnames, keys, private paths or media are shown. Docker is a usage reference, not an execution captured in the preview.
 
 ## Compatibility and evidence
 
@@ -100,20 +99,20 @@ On the official local v4.0.1 lab, each Node runtime discovered owned/shared/empt
 
 A separate real-server v4.0.1 run completed **84 originals (616,099,645 bytes)** after deliberate cancellation and exact job resume. One large original exceeded the then-default 30-second per-attempt timeout; an exact resume with an explicit 180-second timeout completed it. Repeating the selection skipped all 84 after local verification; a read-only verify checked 84 with no missing, changed or conflicting files. The original-transfer default has since been raised to a finite 180 seconds while retaining shorter response-header, body-idle and metadata limits. The complete real-server run was not repeated after this default-only change; the explicit 180-second recovery was observed in the prior run. These are anonymized aggregate results, not a remote checksum claim, broad server/NAS certification or filesystem qualification.
 
-Latest source QA at commit `6caeb18d`: **185 tests passed on each Node 24/26** (60 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, and forward-only log sanitization. Typecheck passed on both runtimes. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
+Version 2.0.1 source QA at commit `878b4092`: **186 tests passed on each Node 24/26** (61 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, and forward-only log sanitization. Typecheck passed on both runtimes. Both executable names passed actual temporary global npm installation and npx archive checks on both runtimes. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
 
 ## Docker
 
-The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The verified multi-architecture GHCR image is available at `ghcr.io/zckyachmd/immich-album-downloader:v2.0.0`. Pin this tag for reproducible runs; the workflow also provides main and commit-SHA images. For a local build, use the Development section.
+The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The multi-architecture image is published to GHCR after the container workflow passes. Pin an available release tag for reproducible runs; the examples target `ghcr.io/zckyachmd/immich-album-downloader:v2.0.1`. The workflow also provides main and commit-SHA images. For a local build, use the Development section.
 
 ```sh
 docker run --rm -it \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:v2.0.0 setup
+  ghcr.io/zckyachmd/immich-album-downloader:v2.0.1 setup
 
 docker run --rm \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:v2.0.0 \
+  ghcr.io/zckyachmd/immich-album-downloader:v2.0.1 \
   --profile home download --all --dry-run --non-interactive
 ```
 
