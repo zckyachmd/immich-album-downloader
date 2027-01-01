@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -34,9 +35,9 @@ test("enumerates every selected membership before any output; later malformed al
     if (p.endsWith(B)) return json(album(B)); // not an empty album
     throw new Error("unexpected request");
   }) as typeof fetch;
-  await expect(runDownloader(options(), config())).rejects.toBeInstanceOf(IncompleteEnumerationError);
-  expect(requests.some(p => p.includes("/assets/"))).toBe(false);
-  expect(fs.existsSync(config().defaultOutput)).toBe(false);
+  await assert.rejects(runDownloader(options(), config()), IncompleteEnumerationError);
+  assert.strictEqual(requests.some(p => p.includes("/assets/")), false);
+  assert.strictEqual(fs.existsSync(config().defaultOutput), false);
 });
 test("explicit album selection and successful dry-run create no media/state directory", async () => {
   const requests: string[] = [];
@@ -47,13 +48,13 @@ test("explicit album selection and successful dry-run create no media/state dire
     if (p.endsWith(B)) return json({ ...album(B), assets: [item] });
     throw new Error("unexpected request");
   }) as typeof fetch;
-  await expect(runDownloader(options({ all: false, album: [B], "dry-run": true }), config())).resolves.toMatchObject({ mode: "dry-run", status: "planned", membershipCount: 1, planned: 1, downloaded: 0, failed: 0 });
-  expect(requests.includes(`/api/albums/${A}`)).toBe(false);
-  expect(fs.readdirSync(root)).toEqual([]);
+  assert.partialDeepStrictEqual(await runDownloader(options({ all: false, album: [B], "dry-run": true }), config()), { mode: "dry-run", status: "planned", membershipCount: 1, planned: 1, downloaded: 0, failed: 0 });
+  assert.strictEqual(requests.includes(`/api/albums/${A}`), false);
+  assert.deepStrictEqual(fs.readdirSync(root), []);
 });
 test("missing or conflicting requested albums fail rather than silently succeeding", async () => {
   globalThis.fetch = (async input => String(input).endsWith("/version") ? json({ major: 2, minor: 0, patch: 0 }) : json([album(A)])) as typeof fetch;
-  await expect(runDownloader(options({ all: false, album: [B], "dry-run": true }), config())).rejects.toBeInstanceOf(ValidationError);
-  await expect(runDownloader(options({ album: [A], "dry-run": true }), config())).rejects.toBeInstanceOf(ValidationError);
-  expect(fs.readdirSync(root)).toEqual([]);
+  await assert.rejects(runDownloader(options({ all: false, album: [B], "dry-run": true }), config()), ValidationError);
+  await assert.rejects(runDownloader(options({ album: [A], "dry-run": true }), config()), ValidationError);
+  assert.deepStrictEqual(fs.readdirSync(root), []);
 });

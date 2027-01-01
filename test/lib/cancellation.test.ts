@@ -1,4 +1,5 @@
-import { describe, test, expect, beforeEach, jest } from "bun:test";
+import { describe, test, beforeEach, mock } from "node:test";
+import assert from "node:assert/strict";
 import { cancellationToken } from "../../src/lib/cancellation";
 
 describe("cancellation", () => {
@@ -11,44 +12,44 @@ describe("cancellation", () => {
 
   describe("CancellationToken", () => {
     test("should initialize as not cancelled", () => {
-      expect(cancellationToken.isCancelled()).toBe(false);
-      expect(cancellationToken.reason).toBeNull();
+      assert.strictEqual(cancellationToken.isCancelled(), false);
+      assert.strictEqual(cancellationToken.reason, null);
     });
 
     test("should cancel with reason", () => {
       cancellationToken.cancel("Test cancellation");
-      expect(cancellationToken.isCancelled()).toBe(true);
-      expect(cancellationToken.reason).toBe("Test cancellation");
+      assert.strictEqual(cancellationToken.isCancelled(), true);
+      assert.strictEqual(cancellationToken.reason, "Test cancellation");
     });
 
     test("should cancel with default reason", () => {
       cancellationToken.cancel();
-      expect(cancellationToken.isCancelled()).toBe(true);
-      expect(cancellationToken.reason).toBe("User requested cancellation");
+      assert.strictEqual(cancellationToken.isCancelled(), true);
+      assert.strictEqual(cancellationToken.reason, "User requested cancellation");
     });
 
     test("should not cancel twice", () => {
       cancellationToken.cancel("First");
       const firstReason = cancellationToken.reason;
       cancellationToken.cancel("Second");
-      expect(cancellationToken.reason).toBe(firstReason);
+      assert.strictEqual(cancellationToken.reason, firstReason);
     });
 
     test("should throw error when cancelled", () => {
       cancellationToken.cancel("Test cancellation");
-      expect(() => {
+      assert.throws(() => {
         cancellationToken.throwIfCancelled();
-      }).toThrow("Test cancellation");
+      }, /Test cancellation/);
     });
 
     test("should throw CancellationError when cancelled", () => {
       cancellationToken.cancel("Test cancellation");
       try {
         cancellationToken.throwIfCancelled();
-        expect(true).toBe(false); // Should not reach here
+        assert.strictEqual(true, false); // Should not reach here
       } catch (error) {
-        expect(error.name).toBe("CancellationError");
-        expect(error.message).toBe("Test cancellation");
+        assert.strictEqual(error.name, "CancellationError");
+        assert.strictEqual(error.message, "Test cancellation");
       }
     });
 
@@ -56,35 +57,35 @@ describe("cancellation", () => {
       cancellationToken.cancel();
       try {
         cancellationToken.throwIfCancelled();
-        expect(true).toBe(false);
+        assert.strictEqual(true, false);
       } catch (error) {
-        expect(error.name).toBe("CancellationError");
-        expect(error.message).toBe("User requested cancellation");
+        assert.strictEqual(error.name, "CancellationError");
+        assert.strictEqual(error.message, "User requested cancellation");
       }
     });
 
     test("should not throw when not cancelled", () => {
-      expect(() => {
+      assert.doesNotThrow(() => {
         cancellationToken.throwIfCancelled();
-      }).not.toThrow();
+      });
     });
 
     test("should register and call listeners on cancel", () => {
-      const listener1 = jest.fn();
-      const listener2 = jest.fn();
+      const listener1 = mock.fn();
+      const listener2 = mock.fn();
 
       cancellationToken.onCancel(listener1);
       cancellationToken.onCancel(listener2);
 
       cancellationToken.cancel("Test");
 
-      expect(listener1).toHaveBeenCalledWith("Test");
-      expect(listener2).toHaveBeenCalledWith("Test");
+      assert.ok(listener1.mock.calls.some(call => { try { assert.deepStrictEqual(call.arguments, ["Test"]); return true; } catch { return false; } }));
+      assert.ok(listener2.mock.calls.some(call => { try { assert.deepStrictEqual(call.arguments, ["Test"]); return true; } catch { return false; } }));
     });
 
     test("should allow unsubscribing from listeners", () => {
-      const listener1 = jest.fn();
-      const listener2 = jest.fn();
+      const listener1 = mock.fn();
+      const listener2 = mock.fn();
 
       const unsubscribe1 = cancellationToken.onCancel(listener1);
       cancellationToken.onCancel(listener2);
@@ -92,19 +93,19 @@ describe("cancellation", () => {
       unsubscribe1();
       cancellationToken.cancel("Test");
 
-      expect(listener1).not.toHaveBeenCalled();
-      expect(listener2).toHaveBeenCalledWith("Test");
+      assert.ok(listener1.mock.callCount() === 0);
+      assert.ok(listener2.mock.calls.some(call => { try { assert.deepStrictEqual(call.arguments, ["Test"]); return true; } catch { return false; } }));
     });
 
     test("should handle multiple unsubscribe calls", () => {
-      const listener = jest.fn();
+      const listener = mock.fn();
       const unsubscribe = cancellationToken.onCancel(listener);
 
       unsubscribe();
       unsubscribe(); // Call again, should not error
 
       cancellationToken.cancel("Test");
-      expect(listener).not.toHaveBeenCalled();
+      assert.ok(listener.mock.callCount() === 0);
     });
   });
 });

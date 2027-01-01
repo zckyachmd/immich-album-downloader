@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
 import { checkHealth, checkHealthOrThrow } from "../../src/lib/health";
 import { rateLimiter } from "../../src/lib/rateLimiter";
 import { APIError, CompatibilityError } from "../../src/lib/errors";
@@ -13,22 +14,22 @@ describe("Immich health", () => {
     globalThis.fetch = (async (input, init) => {
       const url = String(input); calls.push(url);
       const headers = new Headers(init?.headers);
-      if (url.endsWith("/server/version")) { expect(headers.has("x-api-key")).toBe(false); return json({ major: 4, minor: 0, patch: 1, prerelease: null, featureLevel: 1 }); }
-      expect(headers.get("x-api-key")).toBe(config().apiKey);
+      if (url.endsWith("/server/version")) { assert.strictEqual(headers.has("x-api-key"), false); return json({ major: 4, minor: 0, patch: 1, prerelease: null, featureLevel: 1 }); }
+      assert.strictEqual(headers.get("x-api-key"), config().apiKey);
       return json([]);
     }) as typeof fetch;
-    await expect(checkHealth(config())).resolves.toBe(true);
-    expect(calls).toEqual(["https://example.test/api/server/version", "https://example.test/api/albums"]);
+    assert.strictEqual(await checkHealth(config()), true);
+    assert.deepStrictEqual(calls, ["https://example.test/api/server/version", "https://example.test/api/albums"]);
   });
   test("not found or HTML version response fails without fallback", async () => {
     let calls = 0;
     globalThis.fetch = (async () => { calls++; return json({}, 404); }) as typeof fetch;
-    expect(await checkHealth(config())).toBe(false); expect(calls).toBe(1);
+    assert.strictEqual(await checkHealth(config()), false); assert.strictEqual(calls, 1);
   });
   test("auth failure preserves status, unsupported preserves compatibility reason", async () => {
     globalThis.fetch = (async input => String(input).endsWith("/server/version") ? json({ major: 2, minor: 0, patch: 0 }) : json({}, 403)) as typeof fetch;
-    await expect(checkHealthOrThrow(config())).rejects.toBeInstanceOf(APIError);
+    await assert.rejects(checkHealthOrThrow(config()), APIError);
     globalThis.fetch = (async () => json({ major: 2, minor: 99, patch: 0 })) as typeof fetch;
-    await expect(checkHealthOrThrow(config())).rejects.toBeInstanceOf(CompatibilityError);
+    await assert.rejects(checkHealthOrThrow(config()), CompatibilityError);
   });
 });

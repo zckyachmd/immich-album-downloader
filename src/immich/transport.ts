@@ -85,7 +85,7 @@ export class ImmichTransport {
       throw new ConfigurationError("Invalid Immich request rate limits.");
     }
     if (!config.apiKey || /[\r\n\u0000]/.test(config.apiKey)) throw new ConfigurationError("Immich API key is missing or malformed.");
-    if (!config.sslVerify && typeof Bun === "undefined") throw new ConfigurationError("Disabling TLS verification is not supported on Node; use a trusted CA instead.");
+    if (!config.sslVerify) throw new ConfigurationError("Disabling TLS verification is not supported on Node; use a trusted CA instead.");
   }
 
   /** Only reviewed read-only routes are built here; no arbitrary path, redirect, or remote mutation. */

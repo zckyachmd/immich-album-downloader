@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -44,8 +45,7 @@ describe("config file", () => {
 
     writeEnvConfig(config, filePath);
 
-    expect(fs.readFileSync(filePath, "utf8")).toBe(
-      [
+    assert.strictEqual(fs.readFileSync(filePath, "utf8"), [
         "UNKNOWN=value",
         "OTHER=kept",
         "IMMICH_BASE_URL=https://example.com",
@@ -56,8 +56,7 @@ describe("config file", () => {
         "IMMICH_MAX_RETRIES=3",
         "IMMICH_DOWNLOAD_TIMEOUT=30000",
         "",
-      ].join("\n")
-    );
+      ].join("\n"));
   });
 
   test("resetEnvConfig removes known keys and preserves unknown keys", () => {
@@ -75,7 +74,7 @@ describe("config file", () => {
 
     resetEnvConfig(filePath);
 
-    expect(fs.readFileSync(filePath, "utf8")).toBe("UNKNOWN=value\nOTHER=kept\n");
+    assert.strictEqual(fs.readFileSync(filePath, "utf8"), "UNKNOWN=value\nOTHER=kept\n");
   });
 
   test("resetEnvConfig deletes .env when only known keys remain", () => {
@@ -92,6 +91,6 @@ describe("config file", () => {
 
     resetEnvConfig(filePath);
 
-    expect(fs.existsSync(filePath)).toBe(false);
+    assert.strictEqual(fs.existsSync(filePath), false);
   });
 });

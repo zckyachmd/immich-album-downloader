@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import { run } from "../../src/app";
 
 describe("legacy unscoped database commands", () => {
@@ -9,7 +10,7 @@ describe("legacy unscoped database commands", () => {
       { "cleanup-db": 90 },
       { "list-backups": true },
     ]) {
-      await expect(run(args as never)).resolves.toBe(2);
+      assert.strictEqual(await run(args as never), 2);
     }
   });
 });

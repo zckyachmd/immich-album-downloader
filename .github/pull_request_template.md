@@ -46,8 +46,8 @@ Related to #
 
 ```bash
 # Add test commands here
-bun test
-bun run typecheck
+npm test
+npm run typecheck
 ```
 
 ## Checklist

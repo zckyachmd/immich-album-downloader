@@ -1,4 +1,5 @@
-import { describe, test, expect } from "bun:test";
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
 import {
   AppError,
   ConfigurationError,
@@ -13,99 +14,99 @@ import {
 describe("Custom Errors", () => {
   test("AppError should have correct properties", () => {
     const error = new AppError("Test message", "TEST_CODE", 400);
-    expect(error.message).toBe("Test message");
-    expect(error.code).toBe("TEST_CODE");
-    expect(error.statusCode).toBe(400);
-    expect(error.name).toBe("AppError");
+    assert.strictEqual(error.message, "Test message");
+    assert.strictEqual(error.code, "TEST_CODE");
+    assert.strictEqual(error.statusCode, 400);
+    assert.strictEqual(error.name, "AppError");
   });
 
   test("AppError should use default values", () => {
     const error = new AppError("Test message");
-    expect(error.code).toBe("APP_ERROR");
-    expect(error.statusCode).toBe(500);
+    assert.strictEqual(error.code, "APP_ERROR");
+    assert.strictEqual(error.statusCode, 500);
   });
 
   test("ConfigurationError should have correct defaults", () => {
     const error = new ConfigurationError("Config error");
-    expect(error.message).toBe("Config error");
-    expect(error.code).toBe("CONFIG_ERROR");
-    expect(error.statusCode).toBe(500);
+    assert.strictEqual(error.message, "Config error");
+    assert.strictEqual(error.code, "CONFIG_ERROR");
+    assert.strictEqual(error.statusCode, 500);
   });
 
   test("ValidationError should include field", () => {
     const error = new ValidationError("Invalid input", "username");
-    expect(error.message).toBe("Invalid input");
-    expect(error.field).toBe("username");
-    expect(error.code).toBe("VALIDATION_ERROR");
-    expect(error.statusCode).toBe(400);
+    assert.strictEqual(error.message, "Invalid input");
+    assert.strictEqual(error.field, "username");
+    assert.strictEqual(error.code, "VALIDATION_ERROR");
+    assert.strictEqual(error.statusCode, 400);
   });
 
   test("ValidationError should work without field", () => {
     const error = new ValidationError("Invalid input");
-    expect(error.field).toBeNull();
+    assert.strictEqual(error.field, null);
   });
 
   test("APIError should include endpoint", () => {
     const error = new APIError("API failed", 404, "/api/test");
-    expect(error.message).toBe("API failed");
-    expect(error.statusCode).toBe(404);
-    expect(error.endpoint).toBe("/api/test");
+    assert.strictEqual(error.message, "API failed");
+    assert.strictEqual(error.statusCode, 404);
+    assert.strictEqual(error.endpoint, "/api/test");
   });
 
   test("APIError should work without endpoint", () => {
     const error = new APIError("API failed", 500);
-    expect(error.endpoint).toBeNull();
+    assert.strictEqual(error.endpoint, null);
   });
 
   test("NetworkError should include original error", () => {
     const originalError = new Error("Network timeout");
     const error = new NetworkError("Connection failed", originalError);
-    expect(error.message).toBe("Connection failed");
-    expect(error.originalError).toBe(originalError);
-    expect(error.statusCode).toBe(503);
+    assert.strictEqual(error.message, "Connection failed");
+    assert.strictEqual(error.originalError, originalError);
+    assert.strictEqual(error.statusCode, 503);
   });
 
   test("NetworkError should work without original error", () => {
     const error = new NetworkError("Connection failed");
-    expect(error.originalError).toBeNull();
+    assert.strictEqual(error.originalError, null);
   });
 
   test("PathTraversalError should include path", () => {
     const error = new PathTraversalError("Path traversal detected", "/etc/passwd");
-    expect(error.message).toBe("Path traversal detected");
-    expect(error.path).toBe("/etc/passwd");
-    expect(error.code).toBe("PATH_TRAVERSAL_ERROR");
-    expect(error.statusCode).toBe(400);
+    assert.strictEqual(error.message, "Path traversal detected");
+    assert.strictEqual(error.path, "/etc/passwd");
+    assert.strictEqual(error.code, "PATH_TRAVERSAL_ERROR");
+    assert.strictEqual(error.statusCode, 400);
   });
 
   test("PathTraversalError should work without path", () => {
     const error = new PathTraversalError("Path traversal detected");
-    expect(error.path).toBeNull();
+    assert.strictEqual(error.path, null);
   });
 
   test("FileSystemError should include path", () => {
     const error = new FileSystemError("File operation failed", "/path/to/file");
-    expect(error.message).toBe("File operation failed");
-    expect(error.path).toBe("/path/to/file");
-    expect(error.code).toBe("FILE_SYSTEM_ERROR");
-    expect(error.statusCode).toBe(500);
+    assert.strictEqual(error.message, "File operation failed");
+    assert.strictEqual(error.path, "/path/to/file");
+    assert.strictEqual(error.code, "FILE_SYSTEM_ERROR");
+    assert.strictEqual(error.statusCode, 500);
   });
 
   test("FileSystemError should work without path", () => {
     const error = new FileSystemError("File operation failed");
-    expect(error.path).toBeNull();
+    assert.strictEqual(error.path, null);
   });
 
   test("DatabaseError should include operation", () => {
     const error = new DatabaseError("Database operation failed", "query");
-    expect(error.message).toBe("Database operation failed");
-    expect(error.operation).toBe("query");
-    expect(error.code).toBe("DATABASE_ERROR");
-    expect(error.statusCode).toBe(500);
+    assert.strictEqual(error.message, "Database operation failed");
+    assert.strictEqual(error.operation, "query");
+    assert.strictEqual(error.code, "DATABASE_ERROR");
+    assert.strictEqual(error.statusCode, 500);
   });
 
   test("DatabaseError should work without operation", () => {
     const error = new DatabaseError("Database operation failed");
-    expect(error.operation).toBeNull();
+    assert.strictEqual(error.operation, null);
   });
 });

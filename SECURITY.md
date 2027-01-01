@@ -31,7 +31,7 @@ Expected response:
 
 ### API keys
 
-- Keep `IMMICH_API_KEY` in `.env` or environment variables
+- Use explicit process secret environment input, private credential file, stdin, or saved profile; do not put keys in command arguments. The new CLI does not load a CWD `.env`.
 - Never commit `.env`
 - Rotate exposed keys from Immich settings
 - Use least-privilege keys when Immich supports them
@@ -39,8 +39,8 @@ Expected response:
 ### Network
 
 - Use HTTPS for remote Immich servers
-- Keep SSL verification enabled in production
-- Set `IMMICH_SSL_VERIFY=false` only for trusted development or self-signed setups
+- TLS verification is required in every environment. Disabling it is rejected.
+- Trust a private CA through Node’s trusted CA bundle, e.g. `NODE_EXTRA_CA_CERTS`.
 
 ### Filesystem
 
@@ -72,7 +72,7 @@ The application is designed to:
 ## Dependency Audit
 
 ```bash
-bun audit
+npm audit
 ```
 
 ## Immich Relationship

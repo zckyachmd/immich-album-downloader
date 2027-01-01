@@ -5,11 +5,5 @@ export function getFetchOptions(
   sslVerify = true
 ): RequestInit {
   if (sslVerify) return additionalOptions;
-  if (typeof Bun === "undefined") {
-    throw new ConfigurationError("Disabling TLS verification is unsupported on Node; use a trusted CA.");
-  }
-  return {
-    ...additionalOptions,
-    tls: { rejectUnauthorized: false },
-  } as RequestInit;
+  throw new ConfigurationError("Disabling TLS verification is unsupported on Node; use a trusted CA.");
 }

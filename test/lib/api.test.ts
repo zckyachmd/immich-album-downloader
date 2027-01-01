@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, test } from "node:test";
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
@@ -6,7 +7,7 @@ import path from "node:path";
 import { downloadAssetById, getAlbums, getAssetsByAlbumId } from "../../src/lib/api";
 import { cancellationToken } from "../../src/lib/cancellation";
 import { rateLimiter } from "../../src/lib/rateLimiter";
-import { APIError, CompatibilityError, ContractError, IncompleteEnumerationError, NetworkError } from "../../src/lib/errors";
+import { APIError, CompatibilityError, ConfigurationError, ContractError, IncompleteEnumerationError, NetworkError } from "../../src/lib/errors";
 import { ImmichReadClient } from "../../src/immich/client";
 import { contractManifest } from "../../src/immich/contracts/manifest";
 import { normalizeApiBase } from "../../src/immich/transport";
@@ -40,7 +41,7 @@ async function collect(client: ImmichReadClient, id = ALBUM) {
   return result;
 }
 function fixture(tag: string) {
-  const file = path.join(import.meta.dir, "../contract/fixtures/immich", tag, "responses.json");
+  const file = path.join(import.meta.dirname, "../contract/fixtures/immich", tag, "responses.json");
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 beforeEach(() => {
@@ -56,36 +57,36 @@ describe("Immich strict contract adapters", () => {
     test(`${contract.tag}: ${contract.family} membership and read-only transport`, async () => {
       const c = config();
       const f = fixture(contract.tag);
-      const bytes = fs.readFileSync(path.join(import.meta.dir, "../contract/fixtures/immich", contract.tag, "responses.json"));
-      expect(createHash("sha256").update(bytes).digest("hex")).toBe(contract.fixtureSha256);
+      const bytes = fs.readFileSync(path.join(import.meta.dirname, "../contract/fixtures/immich", contract.tag, "responses.json"));
+      assert.strictEqual(createHash("sha256").update(bytes).digest("hex"), contract.fixtureSha256);
       let page = 0;
       const calls = intercept(({ path, init }) => {
         const headers = readHeaders(init);
-        expect(init.redirect).toBe("manual");
-        if (path === "/api/server/version") { expect(headers.has("x-api-key")).toBe(false); return json(f.version); }
-        expect(headers.get("x-api-key")).toBe(c.apiKey);
+        assert.strictEqual(init.redirect, "manual");
+        if (path === "/api/server/version") { assert.strictEqual(headers.has("x-api-key"), false); return json(f.version); }
+        assert.strictEqual(headers.get("x-api-key"), c.apiKey);
         if (path === "/api/albums") return json(f.listing);
         if (path === `/api/albums/${ALBUM}${contract.family === "embedded" ? "?withoutAssets=false" : ""}`) return json(f.detail);
         if (path === "/api/search/metadata") {
-          expect(init.method).toBe("POST");
+          assert.strictEqual(init.method, "POST");
           const body = JSON.parse(String(init.body));
-          if (contract.family === "flat-page") expect(body).toEqual({ albumIds: [ALBUM], page: page + 1, size: 1000, withExif: true });
-          else expect(body).toEqual({ filter: { albumIds: { any: [ALBUM] } }, size: 1000, withExif: true, ...(page ? { cursor: "opaque-fixture-cursor" } : {}) });
+          if (contract.family === "flat-page") assert.deepStrictEqual(body, { albumIds: [ALBUM], page: page + 1, size: 1000, withExif: true });
+          else assert.deepStrictEqual(body, { filter: { albumIds: { any: [ALBUM] } }, size: 1000, withExif: true, ...(page ? { cursor: "opaque-fixture-cursor" } : {}) });
           return json(f.pages[page++]);
         }
         if (path === `/api/assets/${ASSET(1)}/original`) return new Response("test", { headers: { "content-type": "application/octet-stream", "content-length": "4" } });
         throw new Error("Unexpected fixture path");
       });
-      expect((await getAlbums(c)).map(a => a.id)).toEqual([ALBUM]);
+      assert.deepStrictEqual((await getAlbums(c)).map(a => a.id), [ALBUM]);
       const member = await getAssetsByAlbumId(c, ALBUM);
-      expect(member.map(a => a.id)).toEqual([ASSET(1), ASSET(2)]);
-      expect(member[0]).toMatchObject({ originalFileName: "fixture-1.jpg", type: "IMAGE" });
+      assert.deepStrictEqual(member.map(a => a.id), [ASSET(1), ASSET(2)]);
+      assert.partialDeepStrictEqual(member[0], { originalFileName: "fixture-1.jpg", type: "IMAGE" });
       const client = await ImmichReadClient.connect(c);
-      expect(client.getServerInfo().version).toBe(contract.tag);
+      assert.strictEqual(client.getServerInfo().version, contract.tag);
       const original = await client.openOriginal(ASSET(1));
-      expect(await new Response(original.body).text()).toBe("test");
+      assert.strictEqual(await new Response(original.body).text(), "test");
       await original.close();
-      expect(calls.every(x => new URL(x.url).origin === "https://example.test")).toBe(true);
+      assert.strictEqual(calls.every(x => new URL(x.url).origin === "https://example.test"), true);
     });
   }
   test("flat page ignores per-page total and completes >1000 assets only at explicit null", async () => {
@@ -98,9 +99,9 @@ describe("Immich strict contract adapters", () => {
       return json({ assets: { count: items.length, total: items.length, items, nextPage: page === 1 ? "2" : null } });
     });
     const result = await collect(await ImmichReadClient.connect(config()));
-    expect(result.length).toBe(1001);
-    expect(result[0].checksumAlgorithm).toBe("unknown");
-    expect(calls.filter(x => x.path === "/api/search/metadata")).toHaveLength(2);
+    assert.strictEqual(result.length, 1001);
+    assert.strictEqual(result[0].checksumAlgorithm, "unknown");
+    assert.strictEqual((calls.filter(x => x.path === "/api/search/metadata")).length, 2);
   });
   test("cursor preserves opaque token and >1000 memberships without page/total heuristics", async () => {
     let page = 0;
@@ -108,12 +109,12 @@ describe("Immich strict contract adapters", () => {
       if (path.endsWith("/version")) return json(version());
       if (path.includes("/albums/")) return json(album(1001));
       const body = JSON.parse(String(init.body));
-      expect(body.page).toBeUndefined(); expect(body.albumIds).toBeUndefined();
-      if (page === 1) expect(body.cursor).toBe("opaque_/+==?&");
+      assert.strictEqual(body.page, undefined); assert.strictEqual(body.albumIds, undefined);
+      if (page === 1) assert.strictEqual(body.cursor, "opaque_/+==?&");
       const items = page++ === 0 ? Array.from({ length: 1000 }, (_, i) => asset(i + 1)) : [asset(1001)];
       return json({ assets: { count: items.length, items, nextPage: null, nextCursor: page === 1 ? "opaque_/+==?&" : null } });
     });
-    expect((await collect(await ImmichReadClient.connect(config()))).length).toBe(1001);
+    assert.strictEqual((await collect(await ImmichReadClient.connect(config()))).length, 1001);
   });
   for (const bad of [
     { count: 1, items: [asset(1)], nextPage: "1" },
@@ -124,59 +125,59 @@ describe("Immich strict contract adapters", () => {
   ]) {
     test(`flat malformed continuation/count fails: ${JSON.stringify(Object.keys(bad))}/${bad.nextPage}`, async () => {
       intercept(({ path }) => path.endsWith("/version") ? json(version(3, 0, 0)) : path.includes("/albums/") ? json(album()) : json({ assets: bad }));
-      await expect(collect(await ImmichReadClient.connect(config()))).rejects.toBeInstanceOf(IncompleteEnumerationError);
+      await assert.rejects(collect(await ImmichReadClient.connect(config())), IncompleteEnumerationError);
     });
   }
   test("repeated cursor and duplicate continuation membership fail closed", async () => {
     let page = 0;
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : path.includes("/albums/") ? json(album(2)) : json({ assets: { count: 1, items: [asset(++page)], nextPage: null, nextCursor: "same" } }));
-    await expect(collect(await ImmichReadClient.connect(config()))).rejects.toThrow("cursor");
+    await assert.rejects(collect(await ImmichReadClient.connect(config())), /cursor/);
     rateLimiter.reset();
     page = 0;
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : path.includes("/albums/") ? json(album(2)) : json({ assets: { count: 1, items: [asset(1)], nextPage: null, nextCursor: page++ === 0 ? "new" : null } }));
-    await expect(collect(await ImmichReadClient.connect(config()))).rejects.toThrow("Duplicate");
+    await assert.rejects(collect(await ImmichReadClient.connect(config())), /Duplicate/);
   });
   test("embedded missing assets is error, not search fallback", async () => {
     const calls = intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json(album(0)));
-    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(IncompleteEnumerationError);
-    expect(calls.some(x => x.path.includes("/search/"))).toBe(false);
+    await assert.rejects(getAssetsByAlbumId(config(), ALBUM), IncompleteEnumerationError);
+    assert.strictEqual(calls.some(x => x.path.includes("/search/")), false);
   });
   test("real empty membership is valid, mismatched detail count is incomplete", async () => {
     intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json({ ...album(0), assets: [] }));
-    expect(await getAssetsByAlbumId(config(), ALBUM)).toEqual([]);
+    assert.deepStrictEqual(await getAssetsByAlbumId(config(), ALBUM), []);
     intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json({ ...album(1), assets: [] }));
-    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(IncompleteEnumerationError);
+    await assert.rejects(getAssetsByAlbumId(config(), ALBUM), IncompleteEnumerationError);
   });
   test("album count drift and mismatched identity are incomplete", async () => {
     let checks = 0;
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : path.includes("/albums/") ? json(album(checks++ ? 2 : 1)) : json({ assets: { count: 1, items: [asset(1)], nextPage: null, nextCursor: null } }));
-    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(IncompleteEnumerationError);
+    await assert.rejects(getAssetsByAlbumId(config(), ALBUM), IncompleteEnumerationError);
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : json(album(1, OTHER)));
-    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toThrow("identity");
+    await assert.rejects(getAssetsByAlbumId(config(), ALBUM), /identity/);
   });
   test("unknown/early/prerelease contracts fail before auth; no alternate endpoints", async () => {
     for (const v of [version(1, 90, 0), version(2, 7, 0), version(5, 0, 0), { ...version(), prerelease: 1 }]) {
       rateLimiter.reset();
       const calls = intercept(() => json(v));
-      await expect(getAlbums(config())).rejects.toBeInstanceOf(CompatibilityError);
-      expect(calls).toHaveLength(1);
-      expect(readHeaders(calls[0].init).has("x-api-key")).toBe(false);
+      await assert.rejects(getAlbums(config()), CompatibilityError);
+      assert.strictEqual((calls).length, 1);
+      assert.strictEqual(readHeaders(calls[0].init).has("x-api-key"), false);
     }
   });
   test("invalid IDs/types and malformed JSON fail strictly", async () => {
     intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json([{ ...album(), id: "../unexpected" }]));
-    await expect(getAlbums(config())).rejects.toBeInstanceOf(ContractError);
+    await assert.rejects(getAlbums(config()), ContractError);
     intercept(({ path }) => path.endsWith("/version") ? json(version(2, 0, 0)) : json({ ...album(), assets: [{ ...asset(1), type: "unknown" }] }));
-    await expect(getAssetsByAlbumId(config(), ALBUM)).rejects.toBeInstanceOf(ContractError);
+    await assert.rejects(getAssetsByAlbumId(config(), ALBUM), ContractError);
     intercept(() => new Response("{", { headers: { "content-type": "application/json" } }));
-    await expect(getAlbums(config())).rejects.toBeInstanceOf(ContractError);
+    await assert.rejects(getAlbums(config()), ContractError);
   });
   test("auth failures and redirects are not retried or forwarded", async () => {
     for (const status of [401, 403, 302]) {
       const calls = intercept(({ path }) => path.endsWith("/version") ? json(version()) : json({ message: "secret server body" }, status, { location: "https://other.test/" }));
-      await expect(getAlbums({ ...config(), maxRetries: 3 })).rejects.toBeInstanceOf(APIError);
-      expect(calls).toHaveLength(2);
-      expect(calls.every(x => new URL(x.url).origin === "https://example.test")).toBe(true);
+      await assert.rejects(getAlbums({ ...config(), maxRetries: 3 }), APIError);
+      assert.strictEqual((calls).length, 2);
+      assert.strictEqual(calls.every(x => new URL(x.url).origin === "https://example.test"), true);
     }
   });
   test("read metadata retries only permitted transient status with bounded Retry-After", async () => {
@@ -185,23 +186,23 @@ describe("Immich strict contract adapters", () => {
       if (path.endsWith("/version")) return json(version());
       return ++calls === 1 ? json({}, 429, { "retry-after": "0" }) : json([album()]);
     });
-    expect((await getAlbums({ ...config(), maxRetries: 1 })).length).toBe(1);
-    expect(calls).toBe(2);
+    assert.strictEqual((await getAlbums({ ...config(), maxRetries: 1 })).length, 1);
+    assert.strictEqual(calls, 2);
   });
   test("original HTTP Retry-After metadata is not shortened or retried internally", async () => {
     let originals = 0;
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : (++originals, json({}, 429, { "retry-after": "60" })));
     const client = await ImmichReadClient.connect({ ...config(), maxRetries: 3 });
     try { await client.openOriginal(ASSET(1)); throw new Error("expected error"); }
-    catch (err) { expect(err).toBeInstanceOf(APIError); expect((err as APIError).retryAfterMs).toBe(60_000); }
-    expect(originals).toBe(1);
+    catch (err) { assert.ok((err) instanceof APIError); assert.strictEqual((err as APIError).retryAfterMs, 60_000); }
+    assert.strictEqual(originals, 1);
   });
   test("profile endpoint change re-discovers version before sending credentials", async () => {
     const c = config();
     const calls = intercept(({ url, path, init }) => {
       const host = new URL(url).hostname;
       if (path.endsWith("/version")) {
-        expect(readHeaders(init).has("x-api-key")).toBe(false);
+        assert.strictEqual(readHeaders(init).has("x-api-key"), false);
         return json(host === "example.test" ? version() : version(2, 0, 0));
       }
       return json([album()]);
@@ -209,27 +210,27 @@ describe("Immich strict contract adapters", () => {
     await getAlbums(c);
     c.baseUrl = "https://other.test";
     await getAlbums(c);
-    expect(calls.map(x => [new URL(x.url).hostname, x.path])).toEqual([
+    assert.deepStrictEqual(calls.map(x => [new URL(x.url).hostname, x.path]), [
       ["example.test", "/api/server/version"], ["example.test", "/api/albums"],
       ["other.test", "/api/server/version"], ["other.test", "/api/albums"],
     ]);
   });
   test("base URL rejects credentials, query, non-HTTP and implicit plain HTTP", () => {
-    for (const raw of ["https://user:secret@example.test", "https://example.test?key=foo", "file:///tmp", "http://localhost"]) expect(() => normalizeApiBase(raw, {})).toThrow();
-    expect(normalizeApiBase("http://localhost:2283/immich/", { IMMICH_ALLOW_INSECURE_HTTP: "true" })).toBe("http://localhost:2283/immich/api");
-    expect(normalizeApiBase("https://example.test/immich/api/")).toBe("https://example.test/immich/api");
+    for (const raw of ["https://user:secret@example.test", "https://example.test?key=foo", "file:///tmp", "http://localhost"]) assert.throws(() => normalizeApiBase(raw, {}));
+    assert.strictEqual(normalizeApiBase("http://localhost:2283/immich/", { IMMICH_ALLOW_INSECURE_HTTP: "true" }), "http://localhost:2283/immich/api");
+    assert.strictEqual(normalizeApiBase("https://example.test/immich/api/"), "https://example.test/immich/api");
   });
   test("opening original never retries; representation and length checked; close safe", async () => {
     let calls = 0;
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : (++calls, json({}, 503)));
     const client = await ImmichReadClient.connect({ ...config(), maxRetries: 3 });
-    await expect(client.openOriginal(ASSET(1))).rejects.toBeInstanceOf(APIError);
-    expect(calls).toBe(1);
+    await assert.rejects(client.openOriginal(ASSET(1)), APIError);
+    assert.strictEqual(calls, 1);
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : new Response("x", { headers: { "content-type": "text/html" } }));
-    await expect((await ImmichReadClient.connect(config())).openOriginal(ASSET(1))).rejects.toBeInstanceOf(ContractError);
+    await assert.rejects((await ImmichReadClient.connect(config())).openOriginal(ASSET(1)), ContractError);
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : new Response("abc", { headers: { "content-type": "application/octet-stream", "content-length": "4" } }));
     const stream = await (await ImmichReadClient.connect(config())).openOriginal(ASSET(1));
-    await expect(new Response(stream.body).text()).rejects.toBeInstanceOf(ContractError);
+    await assert.rejects(new Response(stream.body).text(), ContractError);
     await stream.close();
   });
   test("stalled metadata body hits deadline and is not retried", async () => {
@@ -238,14 +239,25 @@ describe("Immich strict contract adapters", () => {
       calls++;
       return new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }), { headers: { "content-type": "application/json" } });
     });
-    await expect(ImmichReadClient.connect({ ...config(), maxRetries: 3, downloadTimeout: 20 })).rejects.toBeInstanceOf(NetworkError);
-    expect(calls).toBe(1);
+    await assert.rejects(ImmichReadClient.connect({ ...config(), maxRetries: 3, downloadTimeout: 20 }), NetworkError);
+    assert.strictEqual(calls, 1);
   });
   test("legacy original writer facade returns true for compatibility (P2 replacement required)", async () => {
     intercept(({ path }) => path.endsWith("/version") ? json(version()) : new Response("test", { headers: { "content-type": "application/octet-stream", "content-length": "4" } }));
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "immich-p1-"));
     const dest = path.join(dir, "fixture.bin");
-    try { expect(await downloadAssetById(config(), ASSET(1), dest, 1)).toBe(true); expect(fs.readFileSync(dest, "utf8")).toBe("test"); }
+    try { assert.strictEqual(await downloadAssetById(config(), ASSET(1), dest, 1), true); assert.strictEqual(fs.readFileSync(dest, "utf8"), "test"); }
     finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
+});
+test("TLS verification cannot be disabled; no request is dispatched", async () => {
+  let requests = 0;
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => { requests++; throw new Error("unexpected request"); }) as typeof globalThis.fetch;
+    await assert.rejects(ImmichReadClient.connect({ ...config(), sslVerify: false }), ConfigurationError);
+    assert.strictEqual(requests, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

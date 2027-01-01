@@ -1,4 +1,5 @@
-import { describe, test, expect, beforeEach } from "bun:test";
+import { describe, test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
 import { RateLimiter } from "../../src/lib/rateLimiter";
 
 describe("RateLimiter", () => {
@@ -15,7 +16,7 @@ describe("RateLimiter", () => {
     }
     const duration = Date.now() - start;
     // Should complete quickly (within 100ms)
-    expect(duration).toBeLessThan(100);
+    assert.ok((duration) < 100);
   });
 
   test("should throttle requests exceeding limit", async () => {
@@ -26,7 +27,7 @@ describe("RateLimiter", () => {
     }
     const duration = Date.now() - start;
     // Should take at least 1 second (window duration)
-    expect(duration).toBeGreaterThanOrEqual(1000);
+    assert.ok((duration) >= 1000);
   });
 
   test("should reset correctly", async () => {
@@ -43,6 +44,6 @@ describe("RateLimiter", () => {
       await rateLimiter.waitIfNeeded();
     }
     const duration = Date.now() - start;
-    expect(duration).toBeLessThan(100);
+    assert.ok((duration) < 100);
   });
 });

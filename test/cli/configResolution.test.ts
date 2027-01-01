@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, describe, mock, test } from "node:test";
+import assert from "node:assert/strict";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -7,9 +8,9 @@ const cwd = process.cwd();
 const isTTY = process.stdin.isTTY;
 let tempDirs: string[] = [];
 let promptResult = {};
-const promptForConfig = mock(() => Promise.resolve(promptResult));
+const promptForConfig = mock.fn(() => Promise.resolve(promptResult));
 
-mock.module("../../src/cli/prompts", () => ({ promptForConfig }));
+mock.module(new URL("../../src/cli/prompts.ts", import.meta.url).href, { namedExports: { promptForConfig } });
 
 function tempDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "iad-config-resolution-"));
@@ -18,7 +19,7 @@ function tempDir() {
 }
 
 afterEach(() => {
-  promptForConfig.mockClear();
+  promptForConfig.mock.resetCalls();
   process.chdir(cwd);
   Object.defineProperty(process.stdin, "isTTY", { value: isTTY, configurable: true });
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
@@ -37,9 +38,9 @@ describe("config resolution", () => {
     const { resolveConfig } = await import("../../src/lib/config");
     const config = await resolveConfig({}, {});
 
-    expect(promptForConfig).toHaveBeenCalledTimes(1);
-    expect(config.apiKey).toBe("fake-prompt-api-key");
-    expect(config.baseUrl).toBe("https://prompt.example.com");
+    assert.strictEqual(promptForConfig.mock.callCount(), 1);
+    assert.strictEqual(config.apiKey, "fake-prompt-api-key");
+    assert.strictEqual(config.baseUrl, "https://prompt.example.com");
   });
 
   test("invalid prompt result is not saved", async () => {
@@ -54,7 +55,7 @@ describe("config resolution", () => {
 
     const { resolveConfig } = await import("../../src/lib/config");
 
-    await expect(resolveConfig({}, {})).rejects.toThrow("IMMICH_API_KEY appears to be invalid");
-    expect(fs.existsSync(".env")).toBe(false);
+    await assert.rejects(resolveConfig({}, {}), /IMMICH_API_KEY appears to be invalid/);
+    assert.strictEqual(fs.existsSync(".env"), false);
   });
 });

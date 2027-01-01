@@ -30,9 +30,8 @@ coverage/
 *.log
 *.test.log
 
-# TypeScript/Bun generated files
+# TypeScript generated files
 *.tsbuildinfo
-node_modules.bun
 
 # Node distribution
 dist/
