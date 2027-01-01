@@ -1,6 +1,6 @@
-# Immich API contract implementation (P1 candidate)
+# Immich API contracts — exact reviewed versions
 
-This is fixture-tested read-only transport, not real-server certification or a release. The primary contract targets are exact Immich versions **2.0.0, 3.0.0, 3.2.0, 3.4.1, 4.0.0, 4.0.1**. **1.143.0** is a narrowly scoped late-v1 legacy fixture target only. Earlier v1 (including the singular endpoint family), unreviewed intervening patches such as 2.7.0, unknown future versions and prereleases are deliberately unsupported; they fail before authenticated album reads. No version range or external-server compatibility is implied.
+This private candidate includes exact-tag fixture-tested read-only transport and a bounded official isolated v4.0.1 local-server lab. See [README](../README.md) for the evidence matrix. This is not full release certification. The primary contract targets are exact Immich versions **2.0.0, 3.0.0, 3.2.0, 3.4.1, 4.0.0, 4.0.1**. **1.143.0** is a narrowly scoped late-v1 legacy fixture target only. Earlier v1 (including the singular endpoint family), unreviewed intervening patches such as 2.7.0, unknown future versions and prereleases are deliberately unsupported; they fail before authenticated album reads. No version range or external-server compatibility is implied.
 
 ## Evidence and traversal
 
@@ -15,7 +15,7 @@ The exact-tag fixture index contains SHA-256 hashes of original synthetic payloa
 - HTTP 429/502/503/504 metadata retries stay in a single bounded layer; original transfer retry ownership belongs to P2. Authentication, malformed payload and compatibility failures are not retried or probed via alternate paths.
 - The normalized remote checksum is an **opaque, algorithm-unknown metadata value**: the public response does not distinguish file-content SHA-1 from historical path-derived SHA-1. It is not proof of original bytes. P2 must distinguish local integrity from remote verification.
 
-The current compatibility facade keeps the old transfer signature to support migration of callers. It is deliberately **not a durable/atomic storage implementation**; the P2 transfer patch must replace it before candidate integration. Likewise, actual Node packaging, durable state migration, server-side tagged certification and publication safety remain subsequent acceptance gates.
+The active CLI now integrates the original transfer and scoped durable journal described in [transfer integrity](transfer-integrity.md) and [durable transfer state](durable-transfer-state.md). The package remains private and release-gated. Other real-server tags, platform/filesystem qualification and public distribution are not certified.
 
 ### Album display-name edge case (v4.0.1)
 

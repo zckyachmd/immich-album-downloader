@@ -1,80 +1,38 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Private candidate and reporting
 
-Security fixes are provided for the latest released version only.
+This repository currently contains a private, release-gated Node.js candidate. Do not assume that older published packages include these safeguards. Report vulnerabilities privately through the repository's GitHub Security Advisory flow (if enabled) or the maintainer's verified private contact. Do not include API keys, raw album data, media, or unredacted logs in a public issue. Include affected commit/version, impact, minimal synthetic reproduction and relevant sanitized evidence.
 
-## Reporting a Vulnerability
+## Credentials and network
 
-Do not report security vulnerabilities through public GitHub issues.
+- Use the least-privilege Immich key permitted to list/read accessible albums, search album metadata and download original bytes. No server-side modification is required.
+- Use the masked prompt, an explicitly supplied process secret, a protected absolute key file, or piped stdin. Never put a raw API key in a command argument, URL, committed configuration, or screenshot. The CLI does not implicitly load the current directory's .env.
+- Saved credentials are owner-private files, not encrypted; Windows persistent private-file support is refused until ACL behavior is qualified. Logout removes the selected saved credential, not media/state. Revoke exposed keys through Immich.
+- HTTPS and TLS verification are required for normal use. Private CAs must be explicitly trusted via Node's CA configuration. Disabling certificate verification is rejected. Explicit insecure HTTP is only for a trusted local/test network. No credential-forwarding redirects.
+- Unknown, unreviewed or malformed API contracts fail closed. The adapter sends a key only to the chosen origin for reviewed read-only operations.
 
-Report privately through one of these channels:
+## Local files and state
 
-1. GitHub Security Advisory, if enabled for this repository
-2. Email or direct contact listed on maintainer GitHub profile
+Default media destination is `./downloads` unless profile/environment/command selects another. Config/state/cache use OS-specific private paths (see [USAGE](USAGE.md)); the active SQLite transfer journal is scoped beneath the state directory, not the legacy `data/downloads.db`. Local coordination metadata lives under the selected destination's private `.immich-state`. Do not expose these directories or raw diagnostic output.
 
-Include:
+- Keep media and state owner-private and use a reliable local filesystem with no-clobber hard-link publication and SQLite locking. Cross-host/network filesystems, hostile same-UID races and hardware power-loss behavior are not certified.
+- Local SHA-256 proof is checked before skipping; opaque upstream checksum metadata is **not** assumed to prove original-file content. `verify` checks recorded local bytes, not current remote data or complete server backup coverage.
+- Unknown, modified or conflicting existing originals are never overwritten, including on `--force`. The journal retains intent and proof; crash remnants are not broadly deleted.
+- Use explicit scoped import/backup/restore/reset commands as documented. Preview/plan hashes and no-overwrite backups protect state; copied/imported history is not automatically trusted as local proof.
+- Do not delete SQLite sidecars or coordinator locks to bypass safety checks.
 
-- Vulnerability description
-- Steps to reproduce
-- Potential impact
-- Affected version or commit
-- Suggested fix, if available
+See [object transfer integrity](docs/transfer-integrity.md) and [durable state](docs/durable-transfer-state.md) for precise guarantees and limits.
 
-Expected response:
+## Development
 
-- Acknowledgment within 48 hours
-- Initial assessment within 7 days
-- Public disclosure after a fix is available
-
-## User Security Notes
-
-### API keys
-
-- Use explicit process secret environment input, private credential file, stdin, or saved profile; do not put keys in command arguments. The new CLI does not load a CWD `.env`.
-- Never commit `.env`
-- Rotate exposed keys from Immich settings
-- Use least-privilege keys when Immich supports them
-
-### Network
-
-- Use HTTPS for remote Immich servers
-- TLS verification is required in every environment. Disabling it is rejected.
-- Trust a private CA through Node’s trusted CA bundle, e.g. `NODE_EXTRA_CA_CERTS`.
-
-### Filesystem
-
-This tool writes downloaded media, logs, and a SQLite database to local paths. Protect those directories according to your OS/user access model.
-
-Default local state:
-
-- Downloads: `./downloads`
-- Database: `data/downloads.db`
-- Logs: `data/immich-album-downloader.log`
-
-### Docker
-
-- Prefer pinned image tags for repeatable runs
-- Mount only needed host directories
-- Protect `.env` files passed with `--env-file`
-
-## Project Security Behavior
-
-The application is designed to:
-
-- Avoid logging API keys
-- Validate required configuration before use
-- Prevent path traversal in generated file paths
-- Verify downloaded assets with checksums where available
-- Rate-limit API requests
-- Use parameterized SQLite queries
-
-## Dependency Audit
-
-```bash
-npm audit
+```sh
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+npm pack --dry-run
 ```
 
-## Immich Relationship
+Use isolated synthetic data to reproduce issues. Dependency audit results depend on the current registry advisory data; do not imply a clean audit unless actually performed. Never publish a package/image or remove release gates just to test locally.
 
-This is an unofficial client for the Immich API. It is not affiliated with, endorsed by, or maintained by the Immich project. Follow Immich's own security guidance for server setup and API key management.
+This is an unofficial Immich client, not affiliated with or endorsed by the Immich project.

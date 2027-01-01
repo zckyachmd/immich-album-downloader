@@ -1,4 +1,4 @@
-# Durable transfer state (P4a/P4b candidate)
+# Durable transfer state — private candidate
 
 This extends the original-transfer contract. The active downloader now uses a private, profile/server/credential/destination-scoped `transfer-journal.sqlite`, rather than updating the transitional `downloads.db` rows. Old databases and media are untouched; unrecognized previous files remain conflicts, not auto-adopted proofs. P4c/P4d add explicit read-only history/verify and guarded legacy import, backup and restore.
 
@@ -7,12 +7,12 @@ This extends the original-transfer contract. The active downloader now uses a pr
 - Complete remote enumeration precedes the real job and destination writes. One local destination coordination lock covers all selected albums, including programmatic album download. The permanent private `.immich-state/destination-lock.sqlite` is an empty SQLite coordination file, not the user's download ledger. SQLite's OS-backed write lock is released on process termination; no PID, age lease, file deletion or speculative stale-lock breaking. Another job to exactly the same canonical root returns a bounded busy error even when its profile or state root differs. Dry-run does not create output/state.
 - The journal stores job selection counts, planned asset membership (album/asset/path/source identity), item state, per-attempt intent and local proof separately. A prior good proof is never erased by failed/force attempts. A history job may remain incomplete or cancelled even after its individual prepared original is recovered later.
 - An intent is written before temporary-file creation, and the actual exclusive sibling identity is recorded after creation. After complete size/digest validation and temp fsync, the exact receipt is durably committed as prepared **before** exclusive hard-link publication. The proof, item and intent are settled in one SQLite transaction after publication and directory sync. Temp cleanup is a separate terminal marker. A post-prepare failure is non-retryable until reconciliation; valid published bytes remain intact.
-- The next job under the same scope and destination lock reconciles prepared/settled intents before new work. If the finalized file's recorded inode and SHA-256+bytes agree, record one proof. If only the verified prepared sibling exists, publish it exclusively. A foreign, missing, modified or unqualified file never becomes an invented proof. A conflict blocks subsequent writes for that scope until explicit reconciliation tooling is added. Opening/opened crash remnants are retained rather than guessed/deleted; not-started items become interrupted.
+- The next job under the same scope and destination lock reconciles prepared/settled intents before new work. If the finalized file's recorded inode and SHA-256+bytes agree, record one proof. If only the verified prepared sibling exists, publish it exclusively. A foreign, missing, modified or unqualified file never becomes an invented proof. A conflict blocks subsequent writes for that scope until the operator uses explicit conflict acknowledgment/reconciliation steps below. Opening/opened crash remnants are retained rather than guessed/deleted; not-started items become interrupted.
 - Re-hash prior local-only proof before skipping. Filtered items are intentional size exclusions, not verified originals. A run is complete only if all planned items are committed, local-verified or intentionally filtered; a missing resume membership is explicit incomplete. `--resume-failed` now considers unresolved failed/interrupted items (not a whole-server snapshot or guarantee). SIGINT graceful interruption persists terminal job outcomes; hard termination recovers next invocation.
 
 ## Qualification boundaries
 
-- Synthetic local Node 24/26 crash/lock tests, not real server, NAS, Windows, power-loss/hardware durability, multi-host/network filesystem certification. SQLite state and coordination require reliable local filesystem locking. Do not use concurrent clients on an unqualified network-mounted destination. Root must be owned by runtime user, not group/world-writable, and private metadata cannot be symlinked.
+- Synthetic local Node 24/26 crash/lock tests and bounded official local v4.0.1 server evidence; not NAS, Windows, power-loss/hardware durability, or multi-host/network filesystem certification. SQLite state and coordination require reliable local filesystem locking. Do not use concurrent clients on an unqualified network-mounted destination. Root must be owned by runtime user, not group/world-writable, and private metadata cannot be symlinked.
 - Different lexical destination aliases have conservative separate state scopes unless identical configuration; lock converges on canonical root. Credential rotations/other profiles do not inherit old proofs. No automatic old DB/media migration. Users should use the same selected scope to reconcile.
 - Portable filesystem API does not defend against an adversarial same-UID process modifying paths exactly between identity check and link/unlink. Non-owned/unrecognized temp files are never glob-deleted. The lock is for cooperative invocations; it is not a security boundary for other apps.
 - No byte-range resume, no historical media deletion, no remote checksum assumption; `local-only` means locally recorded original bytes matched, not that server content remained unchanged.
@@ -24,11 +24,11 @@ This extends the original-transfer contract. The active downloader now uses a pr
 Use the same profile, credential and destination as the original download. The normal profile `status` still works without an API key. The following commands resolve the exact transfer scope but **never call the Immich server**:
 
 ```sh
-immich-album-downloader --profile home status --transfers
-immich-album-downloader --profile home history --limit 20 --offset 0
-immich-album-downloader --profile home history <job-uuid> --limit 100
-immich-album-downloader --profile home verify
-immich-album-downloader --profile home verify --album <album-uuid> --json
+node dist/main.js --profile home status --transfers
+node dist/main.js --profile home history --limit 20 --offset 0
+node dist/main.js --profile home history <job-uuid> --limit 100
+node dist/main.js --profile home verify
+node dist/main.js --profile home verify --album <album-uuid> --json
 ```
 
 - `status --transfers` distinguishes no journal, previous scoped legacy ledger detected but not migrated, current journal, historical proofs, unfinished jobs and unresolved intents. A stale running marker is only shown as interrupted-pending-recovery after acquiring the existing lock. It does not start recovery.
@@ -44,16 +44,16 @@ All commands use the same scoped profile/credential/output resolution. No remote
 
 ```sh
 # Preview first (no destination or state writes). Use a closed, private SQLite source.
-immich-album-downloader --profile home state migrate --from /absolute/path/old-downloads.db
+node dist/main.js --profile home state migrate --from /absolute/path/old-downloads.db
 # Apply only the unchanged reviewed planHash from preview.
-immich-album-downloader --profile home state migrate --from /absolute/path/old-downloads.db --apply --yes --plan-hash <planHash>
-immich-album-downloader --profile home state imports
-immich-album-downloader --profile home state imports <sourceHash> --limit 100
+node dist/main.js --profile home state migrate --from /absolute/path/old-downloads.db --apply --yes --plan-hash <planHash>
+node dist/main.js --profile home state imports
+node dist/main.js --profile home state imports <sourceHash> --limit 100
 # Independently verified, consistent backup; never overwrite an existing path.
-immich-album-downloader --profile home state backup --to /absolute/private-backups/journal.sqlite
+node dist/main.js --profile home state backup --to /absolute/private-backups/journal.sqlite
 # Restore preview checks source schema, exact scope and current state.
-immich-album-downloader --profile home state restore --from /absolute/private-backups/journal.sqlite
-immich-album-downloader --profile home state restore --from /absolute/private-backups/journal.sqlite --apply --yes --plan-hash <planHash> --pre-backup /absolute/private-backups/before-restore.sqlite
+node dist/main.js --profile home state restore --from /absolute/private-backups/journal.sqlite
+node dist/main.js --profile home state restore --from /absolute/private-backups/journal.sqlite --apply --yes --plan-hash <planHash> --pre-backup /absolute/private-backups/before-restore.sqlite
 ```
 
 - The legacy source must be a canonical absolute, owner-private regular SQLite file, no symlinks/hardlinks, at most 512 MiB, and no WAL/SHM/journal sidecars. Close the old app and use a clean checkpointed backup; this tool never repairs external SQLite state. Recognized old asset-only/composite PK layouts, valid album/asset UUIDs, up to 250,000 records. Import stores original reported status and a valid UTC timestamp (otherwise unknown), not its raw checksum, path, error, credentials or canonical file proof. Exact-source replay is idempotent. Existing historical media stays as-is; explicit reconciliation with actual originals remains a separate step.
@@ -67,14 +67,14 @@ immich-album-downloader --profile home state restore --from /absolute/private-ba
 
 ```sh
 # A partial download JSON reports jobId; history can also find the ID.
-immich-album-downloader --profile home resume <job-id>
+node dist/main.js --profile home resume <job-id>
 # Reset preview is read-only, apply requires independent backup and exact plan hash.
-immich-album-downloader --profile home state reset
-immich-album-downloader --profile home state reset --apply --yes --plan-hash <planHash> --backup-to /absolute/private-backups/before-reset.sqlite
+node dist/main.js --profile home state reset
+node dist/main.js --profile home state reset --apply --yes --plan-hash <planHash> --backup-to /absolute/private-backups/before-reset.sqlite
 # Inspect and acknowledge a conflict without deleting or adopting any file.
-immich-album-downloader --profile home state conflicts
-immich-album-downloader --profile home state acknowledge-conflict <intent-id>
-immich-album-downloader --profile home state acknowledge-conflict <intent-id> --apply --yes --plan-hash <planHash>
+node dist/main.js --profile home state conflicts
+node dist/main.js --profile home state acknowledge-conflict <intent-id>
+node dist/main.js --profile home state acknowledge-conflict <intent-id> --apply --yes --plan-hash <planHash>
 ```
 
 - Journal schema v3 records original selection policy and limit bytes, per-item known size, source identity/path and parent job ID. Exact resume re-enumerates the current accessible album memberships before writing, then compares original unresolved items under one destination lock. Newly added members are ignored, removed members/changed identity/path/previously known size fail closed; original size limit remains in effect. Existing qualified local proof is re-hashed and skipped, never overwritten. A completed job with no unresolved items returns a no-op without network. Original run stays immutable in history; child job references it. Pre-v3 jobs or jobs that recorded missing count without IDs lack exact policy/provenance and cannot be resumed by ID; use a new explicit selection. Opaque remote metadata remains insufficient to prove unchanged remote bytes.

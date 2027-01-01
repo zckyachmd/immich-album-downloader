@@ -1,61 +1,125 @@
 # Usage guide
 
-This document describes the private, unreleased Node.js candidate. Previously published 1.x commands are historical, not instructions for the candidate.
+This guide describes the **private, unreleased Node.js candidate**. Older published versions may use different flags. No public npm/npx release or Docker image has been approved. Use Node 24+ and npm; tested runtimes are Node 24 and 26.
 
-## Build and run
+## 1. Build and choose a connection
 
 ```sh
 npm ci --ignore-scripts
 npm run build
 node dist/main.js --help
+node dist/main.js setup
 ```
 
-The development workflow uses Node.js 24+ and npm only. Tests: `npm test`; type checks: `npm run typecheck`. No registry publication has been approved.
-
-## Unreleased Node 24+ profile foundation
-
-Node 24 LTS is the supported target floor; Node 26 is also a verification target (runtime certification pending). This branch is private/release-gated. Build locally with `npm ci --ignore-scripts && npm run build`, then invoke `node dist/main.js`.
+In a TTY (without `--json` or `--non-interactive`), setup asks for server URL, masked API key and destination, then validates before saving. Saving the credential is optional and explicitly confirmed. Without a TTY, use the scripted profile flow below. No arguments offer setup only when there is no profile; non-TTY prints help.
 
 ```sh
-node dist/main.js --help
-node dist/main.js profile add home --base-url https://photos.example.test --output /path/to/output
-# Explicitly validate then store a key, via a private absolute-path file.
-node dist/main.js --profile home login --api-key-file /path/to/private.key --save
+node dist/main.js profile add home --base-url https://photos.example.test --output /absolute/path/downloads
+node dist/main.js profile list
+node dist/main.js profile use home
+node dist/main.js --profile home login --api-key-file /absolute/private/key --save
 node dist/main.js --profile home status --json
 node dist/main.js --profile home doctor --check-connection
-node dist/main.js --profile home albums --search family --json
-node dist/main.js --profile home download --all --dry-run --non-interactive
-node dist/main.js --profile home logout
 ```
 
-- No-argument TTY without a profile starts setup; nonTTY prints help instead of prompting.
-- Saved credential files are permission-protected, not encrypted. Windows persistent file storage is refused pending verified ACL support; use explicit session/environment input.
-- Raw `--api-key`, implicit CWD `.env`, unsafe legacy save/reset flags and unscoped 1.x database maintenance flags are not accepted by the new entrypoint. Use exactly one input: protected `--api-key-file`, `--api-key-stdin` (piped), `IMMICH_API_KEY_FILE`, `IMMICH_API_KEY`, or the saved profile. `login --save` and `setup` require successful read-only validation. Keys do not appear in profile metadata.
-- `--ephemeral --base-url <url>` explicitly bypasses a saved profile and requires explicit credentials. Stored credentials cannot be reused after an origin changes; logout first.
-- HTTP requires explicit `IMMICH_ALLOW_INSECURE_HTTP=true`; TLS verification cannot be disabled in the Node CLI. Profile paths: Linux XDG, macOS Application Support, Windows AppData; absolute separate overrides `IMMICH_CONFIG_DIR`, `IMMICH_STATE_DIR`, `IMMICH_CACHE_DIR`.
-- New download tracking is scoped to the connection/credential/destination and never imports or alters old `data/downloads.db` implicitly. Use `status --transfers`, `history`, `verify` or explicit `state migrate/backup/restore/imports` as described in [Durable transfer state](docs/durable-transfer-state.md). Use `resume <job-id>` for exact unresolved members with the original filter policy; `state reset` and `state acknowledge-conflict` are guarded by explicit preview/confirmation. Full TUI and cache/all reset remain separate. `reset config --yes` removes only selected profile/config and its stored credential, not media/state. Profile removal requires `--yes`; a stale configuration lock after an interrupted process must be reviewed before removal.
-- JSON output for download, dry-run and legacy failed-asset resume is supported in this integrated fixture-tested candidate. The single stdout envelope includes a typed result (planned/downloaded/skipped/failed, filtered and local-only verification; partial outcome when available); progress and diagnostics go to stderr. Durable job history is stored separately from local file proof and can be inspected with `history`. Force never overwrites existing originals; choose a new destination. Re-run the same selection after cancellation; the `--resume-failed` option selects recorded unresolved failed/interrupted assets.
+A profile is a saved local server URL and destination, not an Immich account or a browser session. `status` reads profile metadata without network or key; `doctor --check-connection` validates the chosen server/read access. Create a least-privilege Immich API key with the necessary accessible album listing/detail, album metadata search (for paginated versions), and original download permissions. Permission labels differ by version; do not grant administrator or write permissions merely to make the downloader work.
 
-## Download selection examples
+### Credential input
+
+Use **one explicit method**: `--api-key-file <absolute private file>`, `--api-key-stdin` (secret provider piped into stdin), `IMMICH_API_KEY_FILE`, or `IMMICH_API_KEY` supplied by a secret environment. Otherwise the selected profile's saved credential is used.
+
+- Credential files must be owner-private and regular, not symlinked; on Windows private file/save support is refused until ACLs are qualified. Use explicit stdin/environment instead.
+- `login --save` validates read access before writing the credential. It is protected by filesystem permission, **not encrypted**; never share profile directories or screen recordings containing them.
+- No raw `--api-key`; no implicit CWD `.env`; avoid secrets in shell commands, history, URLs or screenshots.
+- `profile edit home --output /new/destination` changes destination; with `--base-url` any changed normalized server URL requires logout first. An output or key change creates a separate transfer scope; old proof stays separate.
+- `logout` removes selected saved credential only. `profile remove home --yes` or `reset config --yes` remove selected local profile and credential; media and journal are preserved. Keep the original connection/credential/scope information in a private backup if needed for future history or verification.
+- Ephemeral use: use `--ephemeral --base-url https://photos.example.test --api-key-stdin --output /absolute/path` with an applicable command (for example albums). Do not combine ephemeral with `--profile`. Never send a saved profile key to a different server.
+
+### Network and local storage
+
+HTTPS and certificate validation are required. For private CAs use Node's `NODE_EXTRA_CA_CERTS` with a trusted absolute CA-bundle path. Explicit `IMMICH_ALLOW_INSECURE_HTTP=true` is only for a trusted local test/network; it does not relax TLS verification. `IMMICH_SSL_VERIFY=false` is rejected.
+
+| Setting | Default / contract |
+|---|---|
+| `DEFAULT_OUTPUT` | profile output or `./downloads`; command `--output` has priority |
+| `IMMICH_CONCURRENCY` | 5; 1–50 workers |
+| `IMMICH_MAX_RETRIES` | 3 additional retries; 0–10 |
+| `IMMICH_DOWNLOAD_TIMEOUT` | 30000 ms; 5000–600000 |
+| `IMMICH_RATE_LIMIT_REQUESTS` | 10; 1–10000 |
+| `IMMICH_RATE_LIMIT_WINDOW_MS` | 1000; 1–60000 ms |
+| `IMMICH_CONFIG_DIR`, `IMMICH_STATE_DIR`, `IMMICH_CACHE_DIR` | separate absolute non-root directories |
+| Linux | XDG config/state/cache (or ~/.config, ~/.local/state, ~/.cache) under immich-album-downloader |
+| macOS | ~/Library/Application Support/immich-album-downloader; state subdirectory; ~/Library/Caches/immich-album-downloader |
+| Windows | AppData Roaming config, Local state/cache; persistent credential ACL support not qualified |
+
+Use `doctor` to inspect resolved paths locally. A destination must be owned by the runtime account, not group/world-writable and on a filesystem with reliable local locking and hard links. Do not run concurrent clients against an unqualified network-mounted NAS destination. Existing media and legacy DB are not automatically adopted.
+
+## 2. Discover and download
 
 ```sh
-node dist/main.js --profile home download --album <album-id> --non-interactive
+node dist/main.js --profile home albums --search vacation --json
+node dist/main.js --profile home download --album <album-uuid> --dry-run --non-interactive
+node dist/main.js --profile home download --album <album-uuid> --non-interactive
 node dist/main.js --profile home download --all --dry-run --non-interactive
 node dist/main.js --profile home download --only vacation --exclude memes --dry-run
-node dist/main.js --profile home download --all --concurrency 5 --max-retries 3 --output /absolute/path/to/output
+node dist/main.js --profile home download --all --concurrency 5 --max-retries 3
 ```
 
-Use `node dist/main.js download --help` for the current options. Directly inspect the preview and select only the albums you want. If a command fails, inspect its exit status and stderr or the single JSON result envelope. Do not assume all records were downloaded after a partial result.
+Use the exact ID from albums output; empty display labels can be valid, and directory identity includes the stable UUID. `--album <id...>` can select multiple IDs, `--all` chooses the accessible catalog. Name filters are for selection only. `--limit-size <mb>` accepts integers 1–100000 (MiB, 1024² bytes) and intentionally filters assets exceeding the limit. Dry-run enumerates all selected albums and reports counts, without original downloads, media or journal writes. This is not an immutable server snapshot; concurrent membership changes can cause explicit incomplete errors.
 
-## Private certificates and Docker
+Original bytes are streamed, hashed locally and published only with exclusive no-overwrite semantics. The canonical album directory is sanitized display name + album UUID, and filename collisions receive deterministic asset-derived suffixes. `--force` cannot replace existing files, including verified originals; use a **new** destination for a fresh copy.
 
-Use a trusted CA bundle (for example the process-level `NODE_EXTRA_CA_CERTS` setting for a private CA). Do not disable TLS verification.
-
-Build the candidate locally without publishing:
+## 3. Resume, inspect and verify
 
 ```sh
-docker build -t immich-album-downloader:dev .
-docker run --rm immich-album-downloader:dev --help
+node dist/main.js --profile home status --transfers
+node dist/main.js --profile home history
+node dist/main.js --profile home history <job-uuid> --limit 100
+node dist/main.js --profile home resume <job-uuid> --json
+node dist/main.js --profile home verify --json
 ```
 
-Mount writable private state and download directories when running the candidate. Preserve the original database and media during migration. Do not pass real API keys via command-line arguments or commit them in configuration files; use the explicit private file, stdin or saved profile input options above.
+A partial transfer exits nonzero and includes the job ID when available. `resume` re-enumerates exact unresolved members from that job, preserves the original selection policy, and refuses changed membership/path/metadata where it cannot preserve identity. A completed job with no unresolved work can be a no-op. `download --resume-failed` is the broader scoped unresolved selection, not exact job replay. Retry starts from byte zero; no byte-range resume. A cancellation can leave recovery work for the next job under the same destination lock.
+
+History and verify are local-only and use the same profile/key/destination scope; they do not contact Immich. Verification re-hashes existing proof; missing, changed, unsafe, unresolved, or no proof is unsuccessful. It does not establish current remote byte identity or full server backup completeness.
+
+### Conflict handling and state maintenance
+
+Never delete a conflicting original just to pass verification. Review the conflict, preserve or independently move the file if appropriate, then explicitly resume when ready. Acknowledgment releases only the journal write block; it does not erase files or adopt proof.
+
+```sh
+node dist/main.js --profile home state conflicts
+node dist/main.js --profile home state acknowledge-conflict <intent-id>
+node dist/main.js --profile home state migrate --from /absolute/path/old-downloads.db
+node dist/main.js --profile home state imports
+node dist/main.js --profile home state backup --to /absolute/private-backups/journal.sqlite
+node dist/main.js --profile home state restore --from /absolute/private-backups/journal.sqlite
+node dist/main.js --profile home state reset
+```
+
+Preview first. Apply migration, restore, reset or acknowledgment only with the exact unchanged preview plan hash plus `--apply --yes`, and the required independent backup where applicable. Follow the explicit command examples in [Durable transfer state](docs/durable-transfer-state.md). An imported historic row reported as downloaded is not a valid proof; backup/restore/reset modify only the selected local journal, not media or profiles. Legacy unscoped database maintenance and cache/all reset remain disabled.
+
+## 4. Scripting and troubleshooting
+
+Add `--json --non-interactive` for machines. Successful command result is one stdout JSON envelope (schemaVersion, command, status, data); failure adds code/reasonCode/message and a partial typed outcome when available. Progress and diagnostics go to stderr. Check the exit code first, then counts and outcome; do not assume all assets arrived on partial results.
+
+| Code | Meaning / next step |
+|---|---|
+| 0 | Command completed; a dry-run is only a plan and verify is local-only |
+| 1 | Other failure; inspect safe reason/message |
+| 2 | Invalid command or configuration; use help/doctor and verify selection |
+| 3 | Access denied; check the API key's allowed read/download scope |
+| 4 | Unsupported version/contract; see exact tags, no automatic fallback |
+| 5 | Incomplete transfer/integrity/contract; inspect history, verify and conflict status |
+| 6 | Connection failed; check URL, trusted CA, network and timeouts |
+| 130 | Cancelled; inspect journal and resume |
+
+**Destination busy:** wait for the existing job; do not delete the coordination file or override a lock. **State scope mismatch:** return to the original profile/key/output or use a separate destination. **Pending sidecar:** use a closed, independently checkpointed legacy DB for import; never delete SQLite journal files to force restore. **Plan changed:** preview again. **Unsupported filesystem:** choose a reliable local destination. **Unknown version or malformed upstream:** stop; do not bypass compatibility validation. **Blank album label:** use stable ID; valid empty label is allowed on reviewed tags.
+
+Global `--verbose` diagnostics remain redacted but may include contextual paths; avoid publishing raw logs. See [Security](SECURITY.md).
+
+## 5. Docker and qualification
+
+Build locally: `docker build -t immich-album-downloader:dev .` and `docker run --rm immich-album-downloader:dev --help`. The image runs as the node user with `/downloads` for media and separate directories under `/state`; mount only required owner-private data with matching runtime ownership. Do not embed real keys in command arguments or image layers. No candidate image is published.
+
+Exact reviewed tag fixtures and bounded official isolated v4.0.1 lab evidence are described in [README](README.md). Actual NAS/network filesystem, Windows credentials, power-loss durability, public npm release and other real-server tags remain separate qualification work.
