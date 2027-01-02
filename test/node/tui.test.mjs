@@ -298,3 +298,11 @@ for (const [name, option] of [
     assert.equal(result.code, 0, result.output);
   });
 }
+
+test("group SIGINT during partial bytes preserves an exact resumable job", {
+  skip: process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0,
+  timeout: 60000,
+}, async () => {
+  const result = await invoke("python3", [path.join(project, "test/fixtures/tui-workflow.py"), "--group-signal", "--partial"], process.env, project);
+  assert.equal(result.code, 0, result.output);
+});

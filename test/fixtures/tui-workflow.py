@@ -21,9 +21,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
   elif self.path=="/api/albums": data=fixture["listing"]
   elif self.path.startswith("/api/albums/"+album): data=fixture["detail"]
   elif self.path.startswith("/api/assets/") and self.path.endswith("/original"):
-   if cancel and not release.is_set(): release.wait(30)
    try:
-    self.send_response(200); self.send_header("Content-Type","application/octet-stream"); self.send_header("Content-Length","4"); self.end_headers(); self.wfile.write(b"test")
+    if cancel and not release.is_set() and "--partial" in sys.argv:
+     self.send_response(200); self.send_header("Content-Type","application/octet-stream"); self.send_header("Content-Length","4"); self.end_headers()
+     self.wfile.write(b"te"); self.wfile.flush(); release.wait(30); self.wfile.write(b"st")
+    else:
+     if cancel and not release.is_set(): release.wait(30)
+     self.send_response(200); self.send_header("Content-Type","application/octet-stream"); self.send_header("Content-Length","4"); self.end_headers(); self.wfile.write(b"test")
    except (BrokenPipeError, ConnectionResetError): pass
    return
   else: return self.send_error(404)
@@ -130,10 +134,11 @@ try:
  wait(text("Known size","Ukuran diketahui"),30)
  send("\r")
  if cancel:
-  wait("fixture-", 30)
+  wait("2 B / 4 B" if "--partial" in sys.argv else "fixture-", 30)
   if group_signal: os.killpg(p.pid,signal.SIGINT)
   elif terminating: p.send_signal(signal.SIGTERM)
   else: send("\x03")
+  if "--partial" in sys.argv: time.sleep(.3)
   release.set()
   if not terminating: wait("Download stopped",30)
   if restart:
