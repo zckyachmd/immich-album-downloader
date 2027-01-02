@@ -46,21 +46,74 @@ const gallery=document.querySelector('#gallery')
 const picker=document.querySelector('select')
 const groups=new Set()
 const normal='rumah  ·  Terhubung'
-const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function element(tag,className='',text=''){
+ const node=document.createElement(tag)
+ if(className)node.className=className
+ if(text)node.textContent=text
+ return node
+}
+function rowContent(content){
+ const fragment=document.createDocumentFragment()
+ const progress=/@(\d+)/.exec(content)
+ if(!progress){
+  fragment.append(document.createTextNode(content))
+  return fragment
+ }
+ const percent=Math.max(0,Math.min(100,Number(progress[1])))
+ const bar=element('span','bar')
+ bar.style.width=(content.startsWith('@')?62:24)+'ch'
+ const fill=element('i')
+ fill.style.width=percent+'%'
+ bar.append(fill)
+ fragment.append(document.createTextNode(content.slice(0,progress.index)),bar,document.createTextNode(' '+percent+'%'+content.slice(progress.index+progress[0].length)))
+ return fragment
+}
 function rows(text){
- return text.split('\n').map(line=>{
+ const fragment=document.createDocumentFragment()
+ for(const line of text.split('\n')){
   const style=({'!':'focus','~':'muted','>':'field','+':'title'})[line[0]]
-  const content=escapeText(style?line.slice(1):line)
-  return '<div class="row '+(style||'')+'">'+(style==='title'?'<b>'+content+'</b>':content)+'</div>'
- }).join('')
+  const content=style?line.slice(1):line
+  const row=element('div','row'+(style?' '+style:''))
+  if(style==='title'){
+   const label=element('b')
+   label.append(rowContent(content))
+   row.append(label)
+  }else{
+   row.append(rowContent(content))
+  }
+  fragment.append(row)
+ }
+ return fragment
 }
 function screen(group,title,body,keys,side='',status=normal){
  groups.add(group)
- const article=document.createElement('article')
+ const article=element('article')
  article.dataset.group=group
  article.id='screen-'+gallery.children.length
- const footer=keys.split('|').map(k=>'<span><kbd>'+k.split(' ')[0]+'</kbd> '+k.slice(k.indexOf(' ')+1)+'</span>').join('')
- article.innerHTML='<h2>'+title+'</h2><div class="viewport"><div class="terminal"><header><span><strong>Immich</strong>  /  '+group+'</span><span class="muted">'+status+'</span></header><section><div>'+rows(body)+'</div>'+(side?'<aside>'+rows(side)+'</aside>':'')+'</section><footer>'+footer+'</footer></div></div></div>'
+ const terminal=element('div','terminal')
+ const header=element('header')
+ const heading=element('span')
+ heading.append(element('strong','','Immich'),document.createTextNode('  /  '+group))
+ header.append(heading,element('span','muted',status))
+ const section=element('section')
+ const primary=element('div')
+ primary.append(rows(body))
+ section.append(primary)
+ if(side){
+  const aside=element('aside')
+  aside.append(rows(side))
+  section.append(aside)
+ }
+ const footer=element('footer')
+ for(const key of keys.split('|')){
+  const label=element('span')
+  label.append(element('kbd','',key.split(' ')[0]),document.createTextNode(' '+key.slice(key.indexOf(' ')+1)))
+  footer.append(label)
+ }
+ terminal.append(header,section,footer)
+ const viewport=element('div','viewport')
+ viewport.append(terminal)
+ article.append(element('h2','',title),viewport)
  gallery.append(article)
  picker.add(new Option(title,article.id))
 }
@@ -119,10 +172,6 @@ const narrow=gallery.lastElementChild.querySelector('.terminal')
 narrow.style.width='40ch'
 narrow.querySelector('section').style.gridTemplateColumns='40ch'
 narrow.querySelector('header span:last-child').textContent='rumah'
-for(const row of document.querySelectorAll('.row')){
- if(!row.textContent.includes('@'))continue
- row.innerHTML=row.textContent.replace(/@(\d+)/,(_,n)=>'<span class="bar" style="width:'+(row.textContent.startsWith('@')?62:24)+'ch"><i style="width:'+n+'%"></i></span> '+n+'%')
-}
 const nav=document.querySelector('nav')
 for(const group of ['Semua',...groups]){
  const button=document.createElement('button')
