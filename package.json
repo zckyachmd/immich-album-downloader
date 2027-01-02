@@ -1,6 +1,6 @@
 {
   "name": "immich-album-downloader",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Fast, safe, and resumable Immich album backups.",
   "license": "MIT",
   "author": "Zacky Achmad",
@@ -17,7 +17,8 @@
     "album",
     "backup",
     "downloader",
-    "cli"
+    "cli",
+    "tui"
   ],
   "packageManager": "npm@11.21.3",
   "type": "module",
@@ -29,9 +30,14 @@
     ".": "./dist/index.js"
   },
   "files": [
-    "dist",
-    "docs/*.md",
-    "docs/tui-design.html",
+    "dist/main.js",
+    "dist/index.js",
+    "dist/tui-worker.js",
+    "docs/CLI-WALKTHROUGH.md",
+    "docs/COMMANDS.md",
+    "docs/IMMICH-CONTRACTS.md",
+    "docs/durable-transfer-state.md",
+    "docs/transfer-integrity.md",
     "CHANGELOG.md",
     "README.md",
     "USAGE.md",

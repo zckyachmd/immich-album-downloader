@@ -1,31 +1,29 @@
 # Usage guide
 
-## Terminal interface in the source build
+## Interactive terminal interface
 
-Run `npm ci && npm run build`, then `node dist/main.js tui`. An interactive invocation with no arguments also starts the interface. Use the on-screen keyboard help with `?`. Setup can keep an API key for the session or store it in a private, unencrypted file. Ctrl+F browses destination folders and Ctrl+E opens private CA settings while editing setup fields. The setup destination defaults to `DEFAULT_OUTPUT` when set. The destination chosen in TUI is used explicitly for that profile. The preview is read-only and reports new files, files matching local proofs, and conflicts. Confirm the preview to start a transfer. Press Ctrl+C to request a safe stop and select the interrupted job to resume it.
+Run `iad tui` with the installed 2.2.0 package, or `npx --yes immich-album-downloader@2.2.0 tui`. An invocation with no arguments starts the interface in a terminal outside CI. For source development use `npm ci && npm run build`, then `node dist/main.js tui`. Use the on-screen keyboard help with `?`. Setup can keep an API key for the session or store it in a private, unencrypted file. Ctrl+F browses destination folders and Ctrl+E opens private CA settings while editing setup fields. The setup destination defaults to `DEFAULT_OUTPUT` when set. The destination chosen in TUI is used explicitly for that profile. The preview is read-only and reports new files, files matching local proofs, and conflicts. Confirm the preview to start a transfer. Press Ctrl+C to request a safe stop and select the interrupted job to resume it.
 
-This interface is part of the current source build. The pinned 2.0.0 commands in this guide refer to the published CLI.
-
-This guide targets the **2.1.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not 2.0.0. For source development, see [README](README.md).
+This guide targets the **2.2.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not 2.0.0. For source development, see [README](README.md).
 
 ## 1. Choose a connection
 
 Install once for a persistent `iad` command, or use npx without global installation:
 
 ```sh
-npm install -g immich-album-downloader@2.1.0
+npm install -g immich-album-downloader@2.2.0
 iad --help
 iad setup
 ```
 
 ```sh
-npx --yes immich-album-downloader@2.1.0 --help
-npx --yes --package immich-album-downloader@2.1.0 iad setup
+npx --yes immich-album-downloader@2.2.0 --help
+npx --yes --package immich-album-downloader@2.2.0 iad setup
 ```
 
-The examples below use the real installed command `iad`; the compatible full command is `immich-album-downloader`. To run without a global install, replace `iad` with `npx --yes immich-album-downloader@2.1.0`. Alternatively, use `node dist/main.js` after building the source. See [Command reference](docs/COMMANDS.md) for all flags.
+The examples below use the real installed command `iad`; the compatible full command is `immich-album-downloader`. To run without a global install, replace `iad` with `npx --yes immich-album-downloader@2.2.0`. Alternatively, use `node dist/main.js` after building the source. See [Command reference](docs/COMMANDS.md) for all flags.
 
-In a TTY (without `--json` or `--non-interactive`), setup asks for server URL, masked API key and destination, then validates before saving. Saving the credential is optional and explicitly confirmed. Without a TTY, use the scripted profile flow below. No arguments offer setup only when there is no profile; non-TTY prints help.
+In a TTY (without `--json` or `--non-interactive`), setup asks for server URL, masked API key and destination, then validates before saving. Saving the credential is optional and explicitly confirmed. Without a TTY, use the scripted profile flow below. No arguments open the TUI in a terminal outside CI; non-TTY prints help. Explicit `setup` still opens the CLI setup wizard.
 
 ```sh
 iad profile add home --base-url https://photos.example.test --output /absolute/path/downloads

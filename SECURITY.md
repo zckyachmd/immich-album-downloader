@@ -2,12 +2,12 @@
 
 ## Version 2 and reporting
 
-This repository documents the Node.js 2.0.0 CLI. Do not assume that older 1.x packages include these safeguards. Report vulnerabilities privately through the repository's GitHub Security Advisory flow (if enabled) or the maintainer's verified private contact. Do not include API keys, raw album data, media, or unredacted logs in a public issue. Include affected commit/version, impact, minimal synthetic reproduction and relevant sanitized evidence.
+This repository documents the Node.js 2.x CLI. Do not assume that older 1.x packages include these safeguards. Report vulnerabilities privately through the repository's GitHub Security Advisory flow (if enabled) or the maintainer's verified private contact. Do not include API keys, raw album data, media, or unredacted logs in a public issue. Include affected commit/version, impact, minimal synthetic reproduction and relevant sanitized evidence.
 
 ## Credentials and network
 
 - Use a dedicated least-privilege Immich key: `album.read` + `asset.download` for reviewed embedded-album versions, plus `asset.read` for reviewed paginated-album versions. No `all`, administrator or write permission is required. See [exact-tag permission evidence](docs/IMMICH-CONTRACTS.md#api-key-permissions).
-- Use the masked prompt, an explicitly supplied process secret, a protected absolute key file, or piped stdin. Never put a raw API key in a command argument, URL, committed configuration, or screenshot. The CLI does not implicitly load the current directory's .env.
+- Use the masked prompt (the TUI defaults to a session-only key), an explicitly supplied process secret, a protected absolute key file, or piped stdin. Never put a raw API key in a command argument, URL, committed configuration, or screenshot. The CLI does not implicitly load the current directory's .env.
 - The transfer scope identifier is versioned, derived using PBKDF2-HMAC-SHA256 with 600,000 iterations and domain separation bound to the profile identity, normalized server URL and resolved destination. It is not encryption or a way to recover the API key; keep the state and credential directories private.
 - Saved credentials are owner-private files, not encrypted; Windows persistent private-file support is refused until ACL behavior is qualified. Logout removes the selected saved credential, not media/state. Revoke exposed keys through Immich.
 - HTTPS and TLS verification are required for normal use. Private CAs must be explicitly trusted via Node's CA configuration. Disabling certificate verification is rejected. Explicit insecure HTTP is only for a trusted local/test network. No credential-forwarding redirects.

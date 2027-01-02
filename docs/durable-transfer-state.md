@@ -38,11 +38,11 @@ All streaming siblings remain private (created at mode `0600`). For an opt-in co
 Use the same profile, credential and destination as the original download. The normal profile `status` still works without an API key. The following commands resolve the exact transfer scope but **never call the Immich server**:
 
 ```sh
-npx --yes immich-album-downloader@2.0.0 --profile home status --transfers
-npx --yes immich-album-downloader@2.0.0 --profile home history --limit 20 --offset 0
-npx --yes immich-album-downloader@2.0.0 --profile home history <job-uuid> --limit 100
-npx --yes immich-album-downloader@2.0.0 --profile home verify
-npx --yes immich-album-downloader@2.0.0 --profile home verify --album <album-uuid> --json
+npx --yes immich-album-downloader@2.2.0 --profile home status --transfers
+npx --yes immich-album-downloader@2.2.0 --profile home history --limit 20 --offset 0
+npx --yes immich-album-downloader@2.2.0 --profile home history <job-uuid> --limit 100
+npx --yes immich-album-downloader@2.2.0 --profile home verify
+npx --yes immich-album-downloader@2.2.0 --profile home verify --album <album-uuid> --json
 ```
 
 - `status --transfers` distinguishes no journal, previous scoped legacy ledger detected but not migrated, current journal, historical proofs, unfinished jobs and unresolved intents. A stale running marker is only shown as interrupted-pending-recovery after acquiring the existing lock. It does not start recovery.
@@ -58,16 +58,16 @@ All commands use the same scoped profile/credential/output resolution. No remote
 
 ```sh
 # Preview first (no destination or state writes). Use a closed, private SQLite source.
-npx --yes immich-album-downloader@2.0.0 --profile home state migrate --from /absolute/path/old-downloads.db
+npx --yes immich-album-downloader@2.2.0 --profile home state migrate --from /absolute/path/old-downloads.db
 # Apply only the unchanged reviewed planHash from preview.
-npx --yes immich-album-downloader@2.0.0 --profile home state migrate --from /absolute/path/old-downloads.db --apply --yes --plan-hash <planHash>
-npx --yes immich-album-downloader@2.0.0 --profile home state imports
-npx --yes immich-album-downloader@2.0.0 --profile home state imports <sourceHash> --limit 100
+npx --yes immich-album-downloader@2.2.0 --profile home state migrate --from /absolute/path/old-downloads.db --apply --yes --plan-hash <planHash>
+npx --yes immich-album-downloader@2.2.0 --profile home state imports
+npx --yes immich-album-downloader@2.2.0 --profile home state imports <sourceHash> --limit 100
 # Independently verified, consistent backup; never overwrite an existing path.
-npx --yes immich-album-downloader@2.0.0 --profile home state backup --to /absolute/private-backups/journal.sqlite
+npx --yes immich-album-downloader@2.2.0 --profile home state backup --to /absolute/private-backups/journal.sqlite
 # Restore preview checks source schema, exact scope and current state.
-npx --yes immich-album-downloader@2.0.0 --profile home state restore --from /absolute/private-backups/journal.sqlite
-npx --yes immich-album-downloader@2.0.0 --profile home state restore --from /absolute/private-backups/journal.sqlite --apply --yes --plan-hash <planHash> --pre-backup /absolute/private-backups/before-restore.sqlite
+npx --yes immich-album-downloader@2.2.0 --profile home state restore --from /absolute/private-backups/journal.sqlite
+npx --yes immich-album-downloader@2.2.0 --profile home state restore --from /absolute/private-backups/journal.sqlite --apply --yes --plan-hash <planHash> --pre-backup /absolute/private-backups/before-restore.sqlite
 ```
 
 - The legacy source must be a canonical absolute, owner-private regular SQLite file, no symlinks/hardlinks, at most 512 MiB, and no WAL/SHM/journal sidecars. Close the old app and use a clean checkpointed backup; this tool never repairs external SQLite state. Recognized old asset-only/composite PK layouts, valid album/asset UUIDs, up to 250,000 records. Import stores original reported status and a valid UTC timestamp (otherwise unknown), not its raw checksum, path, error, credentials or canonical file proof. Exact-source replay is idempotent. Existing historical media stays as-is; explicit reconciliation with actual originals remains a separate step.
@@ -81,14 +81,14 @@ npx --yes immich-album-downloader@2.0.0 --profile home state restore --from /abs
 
 ```sh
 # A partial download JSON reports jobId; history can also find the ID.
-npx --yes immich-album-downloader@2.0.0 --profile home resume <job-id>
+npx --yes immich-album-downloader@2.2.0 --profile home resume <job-id>
 # Reset preview is read-only, apply requires independent backup and exact plan hash.
-npx --yes immich-album-downloader@2.0.0 --profile home state reset
-npx --yes immich-album-downloader@2.0.0 --profile home state reset --apply --yes --plan-hash <planHash> --backup-to /absolute/private-backups/before-reset.sqlite
+npx --yes immich-album-downloader@2.2.0 --profile home state reset
+npx --yes immich-album-downloader@2.2.0 --profile home state reset --apply --yes --plan-hash <planHash> --backup-to /absolute/private-backups/before-reset.sqlite
 # Inspect and acknowledge a conflict without deleting or adopting any file.
-npx --yes immich-album-downloader@2.0.0 --profile home state conflicts
-npx --yes immich-album-downloader@2.0.0 --profile home state acknowledge-conflict <intent-id>
-npx --yes immich-album-downloader@2.0.0 --profile home state acknowledge-conflict <intent-id> --apply --yes --plan-hash <planHash>
+npx --yes immich-album-downloader@2.2.0 --profile home state conflicts
+npx --yes immich-album-downloader@2.2.0 --profile home state acknowledge-conflict <intent-id>
+npx --yes immich-album-downloader@2.2.0 --profile home state acknowledge-conflict <intent-id> --apply --yes --plan-hash <planHash>
 ```
 
 - Journal schema v3 records original selection policy and limit bytes, per-item known size, source identity/path and parent job ID. Exact resume re-enumerates the current accessible album memberships before writing, then compares original unresolved items under one destination lock. Newly added members are ignored, removed members/changed identity/path/previously known size fail closed; original size limit remains in effect. Existing qualified local proof is re-hashed and skipped, never overwritten. A completed job with no unresolved items returns a no-op without network. Original run stays immutable in history; child job references it. Pre-v3 jobs or jobs that recorded missing count without IDs lack exact policy/provenance and cannot be resumed by ID; use a new explicit selection. Opaque remote metadata remains insufficient to prove unchanged remote bytes.

@@ -2,7 +2,26 @@
 
 This file records user-visible changes from the current rewrite onward. Maintainers should update this file for each user-visible change and assign a release date only after verified publication.
 
-## 2.1.0 — Unreleased
+## 2.2.0
+
+### Added
+
+- Interactive terminal interface (`iad tui` and the full executable), including English/Indonesian, accessible album selection/search, named profiles, masked session-only credentials, folder browsing, private CA settings, and terminal resize support.
+- Read-only download previews classify new originals, locally verified files, conflicts, known bytes and the selected destination. Confirmed transfers recheck album membership, stream progress and support exact journal-job resume, history and local verification.
+- Genuine terminal captures and a bounded official Immich v4.0.1 lab workflow: five synthetic originals matched source SHA-256, repeat skipped all five, and a controlled interruption resumed three originals with an exact cancelled-parent/completed-child journal lineage.
+
+### Changed
+
+- Invoking the executable with no arguments opens the TUI when stdin/stdout are terminals and CI is not active. Scripted invocations retain explicit commands, `--help`, and JSON/non-interactive operation; the TUI itself requires a terminal.
+- Package distribution explicitly includes the compiled TUI worker and the documented CLI. Development design drafts, test fixtures, and preview media remain repository-only.
+
+### Safety and compatibility
+
+- Credential/profile and destination identity checks prevent silent cross-origin or changed-selection transfers; previews do not create a transfer ledger or write media. Exact resume preserves the job scope and output mode, and does not overwrite unknown or changed files.
+- Safe cancellation waits for transfer cleanup and restores terminal state. An interruption resumes the exact recorded job, restarting incomplete original transfers rather than claiming byte-range resume.
+- Node 24+ and the existing exact-tag Immich API contract boundary remain unchanged. Existing CLI commands and the v4 journal format are retained. The bounded v4.0.1 lab is not blanket compatibility, NAS ACL, Windows ACL, or network-filesystem certification.
+
+## 2.1.0 — 2027-01-01
 
 - Add explicit POSIX `download --file-mode 0600|0640|0644` for new completed media, preserving private defaults, existing originals, and exact-resume mode policy. The journal migrates v3 additively to v4. Local filesystem mode verification is distinct from NAS ACL qualification. Keep a verified journal backup before migrating if using an older CLI is important; earlier builds do not accept schema 4.
 

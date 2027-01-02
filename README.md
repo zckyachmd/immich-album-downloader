@@ -4,11 +4,11 @@
 
 Read-only album-original downloads with named server profiles, explicit credentials, no-overwrite local writes, and a durable SQLite transfer journal.
 
-> **Version 2.1.0** adds explicit POSIX output modes for newly completed originals. The native `iad` command was introduced in 2.0.1. See [the npm package](https://www.npmjs.com/package/immich-album-downloader) for available versions. Version 2.0.0 exposes only `immich-album-downloader`; the 2.x CLI is a breaking rewrite of 1.x.
+> **Version 2.2.0** adds an interactive terminal interface for album backups. Version 2.1.0 introduced explicit POSIX output modes for newly completed originals; the native `iad` command dates to 2.0.1. See [the npm package](https://www.npmjs.com/package/immich-album-downloader) for available versions. Version 2.0.0 exposes only `immich-album-downloader`; the 2.x CLI is a breaking rewrite of 1.x.
 
-## Terminal interface in the development build
+## Interactive terminal interface
 
-The source build includes an interactive terminal interface for setup, album selection, preview, downloads, resume, history and local verification.
+The interactive terminal interface is available in the 2.2.0 package for setup, album selection, preview, downloads, resume, history and local verification.
 
 ![Immich Album Downloader TUI: two selected albums and their details in a real terminal](docs/media/tui/albums.png)
 
@@ -17,12 +17,14 @@ Captured from the development build running in an actual terminal against the of
 [Preview before transfer](docs/media/tui/preview.png) · [Download result](docs/media/tui/complete.png) · [Local verification](docs/media/tui/verified.png) · [Repeat (verified skips)](docs/media/tui/repeat.png) · [Safe stop](docs/media/tui/paused-real.png) · [Resume result](docs/media/tui/resumed-real.png)
 
 ```sh
-npm ci
-npm run build
-node dist/main.js tui
+npm install -g immich-album-downloader@2.2.0
+iad tui
+
+# Or run without global installation:
+npx --yes immich-album-downloader@2.2.0 tui
 ```
 
-With a terminal attached, running `node dist/main.js` also opens the interface. Select a profile with `node dist/main.js --profile home tui`, or use `--no-color` for plain output. The examples below describe the released CLI; the terminal interface shown here is a development build.
+With a terminal attached outside CI, running `iad` also opens the interface. Select a profile with `iad --profile home tui`, or use `--no-color` for plain output. For a source checkout, run `npm ci && npm run build`, then `node dist/main.js tui`.
 
 Choose English or Indonesian on first launch. The setup form accepts a server URL, masked API key, destination and profile name. The default keeps the key only for the current session. If you choose to save it, it is stored in a private, unencrypted local file. Press Ctrl+F on the destination field to browse folders and Ctrl+E to configure a private CA certificate.
 
@@ -39,7 +41,7 @@ Prerequisite: **Node.js 24 or newer**, with npm/npx. Choose either way to run th
 **Install once for a persistent command**:
 
 ```sh
-npm install -g immich-album-downloader@2.1.0
+npm install -g immich-album-downloader@2.2.0
 iad --version
 ```
 
@@ -48,8 +50,8 @@ The full command `immich-album-downloader` remains available. Update the global 
 **Run without installing globally:**
 
 ```sh
-npx --yes immich-album-downloader@2.1.0 --help
-npx --yes --package immich-album-downloader@2.1.0 iad setup
+npx --yes immich-album-downloader@2.2.0 --help
+npx --yes --package immich-album-downloader@2.2.0 iad setup
 ```
 
 `npx` uses an execution cache and does not leave a persistent `iad` command in your shell. Pin the package version for reproducibility.
@@ -89,7 +91,7 @@ iad --profile home download --all
 iad --profile home verify
 ```
 
-For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. If using npx, replace `iad` with `npx --yes immich-album-downloader@2.1.0` in each example.
+For a single album, use its exact returned UUID: `download --album ALBUM_UUID`. Use `--json --non-interactive` for automation. If using npx, replace `iad` with `npx --yes immich-album-downloader@2.2.0` in each example.
 
 See every command and option: `iad --help`, `... download --help`, or [Command reference](docs/COMMANDS.md). The [Usage guide](USAGE.md) covers explicit credential input, private certificates, resume, conflict recovery and maintenance.
 
@@ -123,7 +125,7 @@ https://github.com/user-attachments/assets/55910397-5b7b-4d38-8d52-02f0e8afdc43
 
 [Open the MP4 file separately](docs/media/Immich-Album-Downloader-CLI-Preview.mp4) · [Walkthrough sequence and observed results](docs/CLI-WALKTHROUGH.md)
 
-The 2-minute 37-second silent English walkthrough shows selected output from the actual packed v2.0.1 CLI, executed against an isolated synthetic fixture. It demonstrates temporary npx execution, installing the native `iad` alias, the compatible long command, verified interactive setup, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. The preview was captured before npm publication using the local package archive; no real hostnames, keys, private paths or media are shown. Docker is a usage reference, not an execution captured in the preview. This existing v2.0.1 video does not demonstrate the new v2.1.0 file-mode option; see [shared media permissions](USAGE.md#optional-shared-media-permissions-posixnfs) for that feature.
+The 2-minute 37-second silent English walkthrough shows selected output from the actual packed v2.0.1 CLI, executed against an isolated synthetic fixture. It demonstrates temporary npx execution, installing the native `iad` alias, the compatible long command, verified interactive setup, album selection, dry-run, exact resume, repeat, local verification and safe state maintenance. The preview was captured before npm publication using the local package archive; no real hostnames, keys, private paths or media are shown. Docker is a usage reference, not an execution captured in the preview. This existing v2.0.1 video does not demonstrate the v2.1.0 file-mode option; see [shared media permissions](USAGE.md#optional-shared-media-permissions-posixnfs) for that feature.
 
 ## Compatibility and evidence
 
@@ -139,24 +141,26 @@ On the official local v4.0.1 lab, each Node runtime discovered owned/shared/empt
 
 A separate real-server v4.0.1 run completed **84 originals (616,099,645 bytes)** after deliberate cancellation and exact job resume. One large original exceeded the then-default 30-second per-attempt timeout; an exact resume with an explicit 180-second timeout completed it. Repeating the selection skipped all 84 after local verification; a read-only verify checked 84 with no missing, changed or conflicting files. The original-transfer default has since been raised to a finite 180 seconds while retaining shorter response-header, body-idle and metadata limits. The complete real-server run was not repeated after this default-only change; the explicit 180-second recovery was observed in the prior run. These are anonymized aggregate results, not a remote checksum claim, broad server/NAS certification or filesystem qualification.
 
-Version 2.1.0 source QA: **192 tests passed on each Node 24/26** (67 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, forward-only log sanitization, exact-mode crash recovery, no chmod on existing/conflicting files and v3-to-v4 journal migration. Typecheck passed on both runtimes. Both executable names were verified via temporary npm installation and npx archive checks in the v2.0.1 release. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
+Version 2.1.0 source QA (historical baseline): **192 tests passed on each Node 24/26** (67 compiled integration cases and 125 source characterization cases), including timeout default/override parity, progressing original streams, and the concurrency regression for historical issue #15. A synthetic 976-original dry-run enumerated the full selection; existing unverified files remained preserved conflicts (exit 5, no original-media overwrite), while 12 previously verified originals were skipped and all five trailing new originals downloaded. The additional security tests cover versioned credential-scope derivation, earlier-preview journal refusal, forward-only log sanitization, exact-mode crash recovery, no chmod on existing/conflicting files and v3-to-v4 journal migration. Typecheck passed on both runtimes. Both executable names were verified via temporary npm installation and npx archive checks in the v2.0.1 release. A separate synthetic CLI walkthrough exercises profile/login, album list, dry-run, partial transfer, exact resume, repeat and local verify. [Contract details](docs/IMMICH-CONTRACTS.md).
+
+Version 2.2.0 candidate QA: **224 tests passed with no skips on each Node 24/26** (93 compiled integration cases and 131 source characterization cases), plus typecheck on both runtimes. The TUI also passed bounded official v4.0.1 server tests described above. It retains the same reviewed API versions and v4 journal format.
 
 ## Docker
 
-The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The multi-architecture image is published to GHCR after the container workflow passes. Pin an available release tag for reproducible runs; the examples target `ghcr.io/zckyachmd/immich-album-downloader:v2.1.0`. The workflow also provides main and commit-SHA images. For a local build, use the Development section.
+The container runs as an unprivileged Node user and stores profile/config/journal and media in separate mounted locations. The multi-architecture image is published to GHCR after the container workflow passes. Pin an available release tag for reproducible runs; the examples target `ghcr.io/zckyachmd/immich-album-downloader:v2.2.0`. The workflow also provides main and commit-SHA images. For a local build, use the Development section.
 
 ```sh
 docker run --rm -it \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:v2.1.0 setup
+  ghcr.io/zckyachmd/immich-album-downloader:v2.2.0 tui
 
 docker run --rm \
   -v immich-state:/state -v immich-media:/downloads \
-  ghcr.io/zckyachmd/immich-album-downloader:v2.1.0 \
+  ghcr.io/zckyachmd/immich-album-downloader:v2.2.0 \
   --profile home download --all --dry-run --non-interactive
 ```
 
-Reuse both named volumes so configuration and durable proofs survive container replacement. Keep them private; use a protected key input instead of embedding an API key in arguments or image layers. Inspect the dry-run before the real transfer. No assumption of a `latest` tag.
+Use `-it` for the interactive TUI; without a TTY, use explicit CLI commands (such as the dry-run above). Reuse both named volumes so configuration and durable proofs survive container replacement. Keep them private; use a protected key input instead of embedding an API key in arguments or image layers. Inspect the dry-run before the real transfer. No assumption of a `latest` tag.
 
 ## Development
 
@@ -175,7 +179,7 @@ For local package QA, build then create a local tarball (no registry publication
 ```sh
 npm pack --ignore-scripts
 # Use the exact tarball filename printed by npm.
-npx --yes --package ./immich-album-downloader-2.1.0.tgz iad --help
+npx --yes --package ./immich-album-downloader-2.2.0.tgz iad --help
 ```
 
 Run quality checks:
@@ -195,7 +199,7 @@ docker build -t immich-album-downloader:dev .
 docker run --rm immich-album-downloader:dev --help
 ```
 
-An npm package and container image are separate delivery paths. Neither media nor the walkthrough MP4 belongs in the npm tarball. Publication is restricted to the approved, verified release workflow.
+An npm package and container image are separate delivery paths. The README captures, historical walkthrough MP4, and development design drafts belong to the Git repository rather than the npm tarball. Publication is restricted to the approved, verified release workflow.
 
 ## Documentation
 

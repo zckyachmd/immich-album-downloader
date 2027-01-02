@@ -14,6 +14,7 @@ const packageFiles = [
   "USAGE.md",
   "dist/index.js",
   "dist/main.js",
+  "dist/tui-worker.js",
   "docs/CLI-WALKTHROUGH.md",
   "docs/COMMANDS.md",
   "docs/IMMICH-CONTRACTS.md",
