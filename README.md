@@ -10,19 +10,27 @@ Read-only album-original downloads with named server profiles, explicit credenti
 
 The source build includes an interactive terminal interface for setup, album selection, preview, downloads, resume, history and local verification.
 
+![Immich Album Downloader TUI: two selected albums and their details in a real terminal](docs/media/tui/albums.png)
+
+Captured from the development build running in an actual terminal against the official, disposable Immich **v4.0.1** lab. The albums, media and destination shown are synthetic.
+
+[Preview before transfer](docs/media/tui/preview.png) · [Download result](docs/media/tui/complete.png) · [Local verification](docs/media/tui/verified.png) · [Repeat (verified skips)](docs/media/tui/repeat.png) · [Safe stop](docs/media/tui/paused-real.png) · [Resume result](docs/media/tui/resumed-real.png)
+
 ```sh
 npm ci
 npm run build
 node dist/main.js tui
 ```
 
-With a terminal attached, running `node dist/main.js` also opens the interface. Select a profile with `node dist/main.js --profile home tui`, or use `--no-color` for plain output. The published 2.0.0 examples below describe the released CLI.
+With a terminal attached, running `node dist/main.js` also opens the interface. Select a profile with `node dist/main.js --profile home tui`, or use `--no-color` for plain output. The examples below describe the released CLI; the terminal interface shown here is a development build.
 
 Choose English or Indonesian on first launch. The setup form accepts a server URL, masked API key, destination and profile name. The default keeps the key only for the current session. If you choose to save it, it is stored in a private, unencrypted local file. Press Ctrl+F on the destination field to browse folders and Ctrl+E to configure a private CA certificate.
 
 In the album dashboard, use arrow keys to move, Space to select, `/` to search and Enter to review a preview. Ctrl+A selects the filtered results and A selects all accessible albums after confirmation. Press `?` for the remaining shortcuts. The preview checks existing local files and recorded proofs before transfer. Ctrl+C during transfer requests a safe stop, after which the job can be resumed from the result screen or history.
 
 The interface requires an interactive stdin and stdout. Existing CLI commands and machine-readable output remain available for scripts. Journal migration and maintenance remain available through the CLI.
+
+**Observed real-server workflow:** setup with a session-only API key, search and select two albums, preview five originals (59.4 KiB), download all five, match every generated source SHA-256, verify locally, and repeat with five unchanged-file skips. A separate CLI dry-run enumerated all three accessible albums (including an empty album), planned five originals, and wrote neither media nor a transfer ledger. A controlled loopback byte pause on real original responses demonstrated safe stop and exact job resumption: a cancelled parent and a completed resume child, three matching originals, zero unresolved files. No API key was echoed or persisted. These are selected real lab observations, not blanket certification for every server, deployment, filesystem or network. The PNGs faithfully render recorded terminal cells and ANSI colors with a presentation-only window frame; no UI contents were mocked.
 
 ## Quick Start
 
