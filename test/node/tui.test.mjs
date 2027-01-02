@@ -330,3 +330,12 @@ test("removing the active saved key returns to login and clears the session", {
   const result = await invoke("python3", [path.join(project, "test/fixtures/tui-workflow.py"), "--remove-key"], process.env, project);
   assert.equal(result.code, 0, result.output);
 });
+
+test("cancellation before job creation never offers an unrelated older job", {
+  skip: process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0,
+  timeout: 60000,
+}, async () => {
+  const result = await invoke("python3", [path.join(project, "test/fixtures/tui-workflow.py"), "--cancel", "--old-job"], process.env, project);
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /PASS no unrelated job offered/);
+});

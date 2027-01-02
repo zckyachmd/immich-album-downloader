@@ -13,10 +13,13 @@ indonesian = "--indonesian" in sys.argv
 def text(en, identity):
  return identity if indonesian else en
 release = threading.Event()
+block_metadata = threading.Event()
 class Handler(http.server.BaseHTTPRequestHandler):
  def log_message(self,*a): pass
  def do_GET(self):
-  if self.path=="/api/server/version": data=fixture["version"]
+  if self.path=="/api/server/version":
+   if block_metadata.is_set(): time.sleep(5)
+   data=fixture["version"]
   elif self.headers.get("x-api-key")!=key: return self.send_error(401)
   elif self.path=="/api/albums": data=fixture["listing"]
   elif self.path.startswith("/api/albums/"+album): data=fixture["detail"]
@@ -146,6 +149,16 @@ try:
   if "--partial" in sys.argv: time.sleep(.3)
   release.set()
   if not terminating: wait("Download stopped",30)
+  if "--old-job" in sys.argv:
+   send("\x1b[B");send("\x1b[B");send("\r");wait("Albums")
+   send("\r");wait("Known size",30)
+   block_metadata.set()
+   send("\r");send("\x03")
+   position=len(data)
+   wait("Download stopped",30)
+   if b"Resume download" in data[position:]: raise SystemExit("Unrelated older job was offered")
+   print("PASS no unrelated job offered")
+   raise SystemExit(0)
   if restart:
    if not terminating:
     send("\x1b[B");send("\x1b[B");send("\r")
