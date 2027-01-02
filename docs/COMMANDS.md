@@ -9,6 +9,10 @@ iad --help
 
 The existing `immich-album-downloader` executable remains compatible. Without a global install, replace `iad` with `npx --yes immich-album-downloader@2.1.0`; to explicitly select the short executable, run `npx --yes --package immich-album-downloader@2.1.0 iad --help`. For development, build and use `node dist/main.js`. Inspect nested commands with `iad download --help`, `iad profile add --help`, or `iad state restore --help`.
 
+## Terminal interface in the source build
+
+After building this checkout, use `node dist/main.js tui` or run `node dist/main.js` in an interactive terminal. The interface supports `--profile NAME` and `--no-color`. It requires an interactive terminal and is unavailable with `--json` or `--non-interactive`. The published 2.0.0 command reference below applies to the released package.
+
 ## Global options
 
 | Option | Purpose |

@@ -29,7 +29,7 @@ export function normalizeBaseUrl(input: string): string {
   }
 }
 
-function validateName(name: string): void {
+export function validateProfileName(name: string): void {
   if (!validName.test(name)) throw new ConfigurationError("Profile name must contain 1–64 letters, digits, underscores or hyphens.");
 }
 
@@ -39,7 +39,7 @@ function validateProfile(profile: Profile): Profile {
       typeof profile.output !== "string" || !path.isAbsolute(profile.output)) {
     throw new ConfigurationError("Profile configuration is invalid.");
   }
-  validateName(profile.name);
+  validateProfileName(profile.name);
   if (normalizeBaseUrl(profile.baseUrl) !== profile.baseUrl) throw new ConfigurationError("Profile URL is not canonical.");
   return { id: profile.id, name: profile.name, baseUrl: profile.baseUrl, output: profile.output };
 }
@@ -87,7 +87,7 @@ export class ProfileStore {
   }
 
   add(name: string, baseUrl: string, output: string, key?: string): Profile {
-    validateName(name);
+    validateProfileName(name);
     return withPrivateLock(this.lock, () => {
       const doc = this.read();
       if (doc.profiles.some(p => p.name.toLowerCase() === name.toLowerCase())) throw new ConfigurationError("Profile name already exists.");

@@ -21,6 +21,7 @@ export interface CliArgs {
   force: boolean;
   "resume-failed": boolean;
   "resume-job"?: string;
+  expectedMembership?: string;
   verbose: boolean;
   "cleanup-db"?: number;
   "cleanup-db-all": boolean;
@@ -72,4 +73,17 @@ export interface DownloadRunResult {
   filtered: number;
   localVerified: number;
   localOnlyDownloaded: number;
+}
+
+export interface DownloadProgress {
+  jobId?: string;
+  current: number;
+  total: number;
+  downloaded: number;
+  skipped: number;
+  failed: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  conflicts: number;
+  active: { name: string; bytes: number; totalBytes?: number; attempt: number }[];
 }

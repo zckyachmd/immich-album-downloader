@@ -179,6 +179,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
   const store = new ProfileStore();
   let command = "help";
   let completed = false;
+  let tuiExitCode: number | undefined;
   configureLogging({ machine: json, secrets: [] });
   const program = new Command()
     .name(path.basename(process.argv[1] ?? "") === "iad" ? "iad" : "immich-album-downloader")
@@ -221,6 +222,15 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       requireYes(opts.yes); store.remove(name); return "Profile and its saved credential removed. Downloaded media and state preserved.";
     })());
 
+  program.command("tui").description("Open the interactive terminal interface").action(async (_opts, cmd) => {
+    const opts = globalOptions(cmd);
+    command = "tui";
+    if (!interactive(opts)) throw new ConfigurationError("TUI requires an interactive terminal.");
+    const { runTui } = await import("../tui/app");
+    const code = await runTui(opts.profile, opts.color);
+    tuiExitCode = code;
+    completed = true;
+  });
   program.command("setup").action(async (_opts, cmd) => {
     command = "setup";
     await setupWizard(store, globalOptions(cmd)); completed = true;
@@ -376,16 +386,14 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
   try {
     if (!argv.length) {
       if (process.stdin.isTTY && process.stdout.isTTY && !process.env.CI) {
-        const profile = store.selected();
-        if (!profile) { await setupWizard(store, { interactive: true, color: true }); return 0; }
-        program.outputHelp();
-        return 0;
+        const { runTui } = await import("../tui/app");
+        return await runTui();
       }
       program.outputHelp();
       return 0;
     }
     const legacyFlags = ["--all", "-a", "--only", "--exclude", "-e", "--dry-run", "-d", "--resume-failed", "-R"];
-    const explicit = ["profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "resume", "state", "reset"];
+    const explicit = ["tui", "profile", "setup", "login", "logout", "status", "history", "verify", "doctor", "albums", "download", "resume", "state", "reset"];
     const input = argv[0].startsWith("-") && argv.some(a => legacyFlags.includes(a)) && !argv.some(a => explicit.includes(a))
       ? ["download", ...argv] : argv;
     await program.parseAsync(input, { from: "user" });
@@ -393,7 +401,7 @@ export async function runProgram(raw = process.argv.slice(2)): Promise<number> {
       if (json) return fail(command, new ConfigurationError("Select an explicit command."), json);
       program.outputHelp();
     }
-    return 0;
+    return tuiExitCode ?? 0;
   } catch (error) {
     if (error instanceof CommanderError && error.exitCode === 0) return 0;
     return fail(command, error, json);

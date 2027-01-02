@@ -4,8 +4,9 @@ import { formatFileSize } from "./helpers";
 import type { AppConfig } from "./config";
 import { cancellationToken } from "./cancellation";
 import { AppError, CancellationError } from "./errors";
-import type { ImmichAlbum, ImmichAsset } from "./types";
+import type { ImmichAlbum, ImmichAsset, DownloadProgress } from "./types";
 import { transferAsset } from "./transfer";
+import { expectedSize } from "./membership";
 import { PRIVATE_OUTPUT_MODE, requireSupportedOutputMode, type OutputFileMode } from "./outputFileMode";
 import { TransferError } from "./atomicTransfer";
 import { albumComponent, assetComponents, inspectExisting, prepareAlbumDirectory } from "./transferPaths";
@@ -27,6 +28,7 @@ export interface DownloadOptions {
   fileMode?: OutputFileMode;
   config: AppConfig;
   job?: JobScope;
+  onProgress?: (progress: DownloadProgress) => void;
 }
 
 export interface DownloadAlbumResult {
@@ -38,11 +40,6 @@ export interface DownloadAlbumResult {
   /** Previously recorded originals whose local bytes still match the local proof. */
   localVerified: number;
   planned: number;
-}
-
-function expectedSize(asset: ImmichAsset): number | undefined {
-  const n = asset.exifInfo?.fileSizeInByte ?? asset.size ?? asset.fileSize ?? asset.originalSize;
-  return Number.isSafeInteger(n) && n! > 0 ? n : undefined;
 }
 
 function errorLabel(error: unknown): string {
@@ -146,14 +143,28 @@ export async function downloadAlbum(
   const dir=await prepareAlbumDirectory(state.lock.root,plan.albumName);
   const totalBytes=assets.reduce((sum,entry)=>sum+(expectedSize(entry.asset)??0),0);
   let completedBytes = 0;
+  let transferredBytes = 0;
+  let conflicts = 0;
+  let lastReport = 0;
+  const active = new Map<string, { name: string; bytes: number; totalBytes?: number; attempt: number }>();
   resetProgressTracking();
-  const progress = () => logProgress(result.downloaded + result.skipped + result.failed, result.planned, {
-    downloaded: result.downloaded,
-    skipped: result.skipped,
-    failed: result.failed,
-    downloadedBytes: completedBytes,
-    totalBytes,
-  });
+  const progress = (force = false) => {
+    const current = result.downloaded + result.skipped + result.failed;
+    logProgress(current, result.planned, {
+      downloaded: result.downloaded, skipped: result.skipped, failed: result.failed,
+      downloadedBytes: completedBytes, totalBytes,
+    });
+    if (!options.onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastReport < 100) return;
+    lastReport = now;
+    const value: DownloadProgress = {
+      current, total: result.planned, downloaded: result.downloaded, skipped: result.skipped, failed: result.failed,
+      downloadedBytes: transferredBytes + [...active.values()].reduce((sum, item) => sum + item.bytes, 0),
+      totalBytes, conflicts, active: [...active.values()],
+    };
+    try { options.onProgress(value); } catch { /* Reporting must not affect a transfer. */ }
+  };
   log(`Processing ${result.planned} original(s)${totalBytes > 0 ? ` (${formatFileSize(totalBytes)})` : ""}.`);
   progress();
 
@@ -201,10 +212,15 @@ export async function downloadAlbum(
           maxBytes: limit,
           signal: controller.signal,
           journal: state.hooks(jobId,request),
+          onBytes: options.onProgress ? (bytes, attempt) => {
+            active.set(asset.id, { name, bytes, totalBytes: size, attempt });
+            progress(bytes === 0);
+          } : undefined,
           fileMode: options.job!.fileMode,
         });
 
         completedBytes += receipt.bytes;
+        transferredBytes += receipt.bytes;
         result.downloaded++;
       } catch (error) {
         if (error instanceof CancellationError || cancellationToken.isCancelled() || controller.signal.aborted) {
@@ -218,11 +234,13 @@ export async function downloadAlbum(
         }
         result.failed++;
         const reason = errorLabel(error);
+        if (reason === "DESTINATION_EXISTS") conflicts++;
         // If persistence fails after publish, a valid file remains on disk but the job is incomplete.
         await state.setItem(jobId,request,"failed",reason);
         if (options.verbose || result.failed <= 10) logError(`Failed: ${name} (${reason})`);
       } finally {
-        progress();
+        active.delete(asset.id);
+        progress(true);
       }
     }
   };

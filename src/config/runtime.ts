@@ -3,8 +3,8 @@ import { pbkdf2Sync } from "node:crypto";
 import { ConfigurationError } from "../lib/errors";
 import type { AppConfig } from "../lib/config";
 import { DEFAULT_ORIGINAL_TIMEOUT_MS } from "../lib/timeouts";
-import { ProfileStore, normalizeBaseUrl } from "./profiles";
-import { resolveCredential, type CredentialOptions } from "./credentials";
+import { ProfileStore, normalizeBaseUrl, validateApiKey } from "./profiles";
+import { explicitCredential, resolveCredential, type CredentialOptions } from "./credentials";
 import { resolveAppPaths, resolveOutputPath } from "./paths";
 import { assertNoUnversionedRewriteJournal } from "./scopeCompatibility";
 
@@ -58,7 +58,7 @@ function integer(value: string | number | undefined, fallback: number, min: numb
   return number;
 }
 
-export async function resolveRuntimeConfig(options: RuntimeOptions, store = new ProfileStore()): Promise<AppConfig> {
+export async function resolveRuntimeConfig(options: RuntimeOptions, store = new ProfileStore(), sessionKey?: string): Promise<AppConfig> {
   const selected = options.ephemeral ? undefined : store.selected(options.profile);
   if (options.ephemeral && options.profile) throw new ConfigurationError("Choose a profile or ephemeral mode, not both.");
   const override = options.baseUrl ?? process.env.IMMICH_BASE_URL;
@@ -73,8 +73,11 @@ export async function resolveRuntimeConfig(options: RuntimeOptions, store = new 
   if (process.env.IMMICH_SSL_VERIFY === "false") {
     throw new ConfigurationError("Disabling TLS verification is not supported by the Node CLI.");
   }
+  if (sessionKey !== undefined && await explicitCredential(options) !== undefined) {
+    throw new ConfigurationError("Choose either the session API key or an explicit credential source.");
+  }
   const config: AppConfig = {
-    apiKey: await resolveCredential(store, selected, options),
+    apiKey: sessionKey === undefined ? await resolveCredential(store, selected, options) : validateApiKey(sessionKey),
     baseUrl,
     defaultOutput: resolveOutputPath(options.output ?? process.env.DEFAULT_OUTPUT ?? selected?.output ?? "./downloads"),
     sslVerify: true,

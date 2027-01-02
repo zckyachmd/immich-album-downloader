@@ -146,7 +146,7 @@ export class JournalIntegrityError extends AppError {
 }
 const newReport = ():VerificationReport => ({state:"no-proofs",total:0,verifiedLocal:0,historicalRemoteVerified:0,missing:0,changed:0,unsafe:0,unresolvedIntents:0,unresolvedItems:0,conflicts:0,importedLegacyRecords:0,issues:[],issuesTruncated:false,legacyLedgerPresent:false,connection:"not-checked"});
 
-export async function verifyTransferProofs(outputDir:string, albumId?:string):Promise<VerificationReport>{
+export async function verifyTransferProofs(outputDir:string, albumId?:string, onProgress?: (current: number, total: number) => void):Promise<VerificationReport>{
   setupSignalHandlers();
   const report=(await withReadJournal(outputDir,async({db,lock,legacyLedgerPresent})=>{
     const result=newReport();result.legacyLedgerPresent=legacyLedgerPresent;
@@ -159,6 +159,7 @@ export async function verifyTransferProofs(outputDir:string, albumId?:string):Pr
     result.conflicts=count(db,"SELECT COUNT(*) n FROM intents WHERE status='conflict'"+(Number(db.prepare("PRAGMA user_version").get()?.user_version)>=3?" AND acknowledged_ms IS NULL":"")+(albumId?" AND album_id=?":""),...args);
     if(!result.total)return result;
     result.state="checked";
+    let checked = 0;
     const controller=new AbortController(),unsubscribe=cancellationToken.onCancel(()=>controller.abort());
     if(cancellationToken.isCancelled())controller.abort();
     try{
@@ -185,6 +186,8 @@ export async function verifyTransferProofs(outputDir:string, albumId?:string):Pr
           result.verifiedLocal++;
           if(row.verification==="remote-verified")result.historicalRemoteVerified++;
         }
+        checked++;
+        try { onProgress?.(checked, result.total); } catch { /* Reporting must not affect verification. */ }
       }
     }finally{unsubscribe();}
     return result;

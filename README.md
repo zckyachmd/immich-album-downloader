@@ -6,6 +6,24 @@ Read-only album-original downloads with named server profiles, explicit credenti
 
 > **Version 2.1.0** adds explicit POSIX output modes for newly completed originals. The native `iad` command was introduced in 2.0.1. See [the npm package](https://www.npmjs.com/package/immich-album-downloader) for available versions. Version 2.0.0 exposes only `immich-album-downloader`; the 2.x CLI is a breaking rewrite of 1.x.
 
+## Terminal interface in the development build
+
+The source build includes an interactive terminal interface for setup, album selection, preview, downloads, resume, history and local verification.
+
+```sh
+npm ci
+npm run build
+node dist/main.js tui
+```
+
+With a terminal attached, running `node dist/main.js` also opens the interface. Select a profile with `node dist/main.js --profile home tui`, or use `--no-color` for plain output. The published 2.0.0 examples below describe the released CLI.
+
+Choose English or Indonesian on first launch. The setup form accepts a server URL, masked API key, destination and profile name. The default keeps the key only for the current session. If you choose to save it, it is stored in a private, unencrypted local file. Press Ctrl+F on the destination field to browse folders and Ctrl+E to configure a private CA certificate.
+
+In the album dashboard, use arrow keys to move, Space to select, `/` to search and Enter to review a preview. Ctrl+A selects the filtered results and A selects all accessible albums after confirmation. Press `?` for the remaining shortcuts. The preview checks existing local files and recorded proofs before transfer. Ctrl+C during transfer requests a safe stop, after which the job can be resumed from the result screen or history.
+
+The interface requires an interactive stdin and stdout. Existing CLI commands and machine-readable output remain available for scripts. Journal migration and maintenance remain available through the CLI.
+
 ## Quick Start
 
 Prerequisite: **Node.js 24 or newer**, with npm/npx. Choose either way to run the same CLI:

@@ -1,5 +1,11 @@
 # Usage guide
 
+## Terminal interface in the source build
+
+Run `npm ci && npm run build`, then `node dist/main.js tui`. An interactive invocation with no arguments also starts the interface. Use the on-screen keyboard help with `?`. Setup can keep an API key for the session or store it in a private, unencrypted file. Ctrl+F browses destination folders and Ctrl+E opens private CA settings while editing setup fields. The setup destination defaults to `DEFAULT_OUTPUT` when set. The destination chosen in TUI is used explicitly for that profile. The preview is read-only and reports new files, files matching local proofs, and conflicts. Confirm the preview to start a transfer. Press Ctrl+C to request a safe stop and select the interrupted job to resume it.
+
+This interface is part of the current source build. The pinned 2.0.0 commands in this guide refer to the published CLI.
+
 This guide targets the **2.1.0 Node.js CLI**. Older 1.x packages use different flags. Use Node 24+ and npm; supported test runtimes are Node 24 and 26. The native short alias is available starting with 2.0.1, not 2.0.0. For source development, see [README](README.md).
 
 ## 1. Choose a connection

@@ -36,6 +36,7 @@ export interface TransferOptions {
   signal?: AbortSignal;
   backoffMs?: number;
   journal?: TransferJournalHooks;
+  onBytes?: (bytes: number, attempt: number) => void;
   fileMode?: OutputFileMode;
 }
 export interface TransferReceipt {
@@ -113,7 +114,11 @@ async function absent(file: string): Promise<void> {
 }
 
 /** @internal Original files are published by exclusive link, never overwrite rename. */
-async function transferOnce(openOriginal: OpenOriginal, destination: string, options: TransferOptions, signal: AbortSignal): Promise<TransferReceipt> {
+async function transferOnce(openOriginal: OpenOriginal, destination: string, options: TransferOptions, signal: AbortSignal, attemptNumber: number): Promise<TransferReceipt> {
+  const reportBytes = (bytes: number) => {
+    try { options.onBytes?.(bytes, attemptNumber); } catch { /* Reporting must not affect a transfer. */ }
+  };
+  reportBytes(0);
   const basename = path.basename(destination);
   if (!basename || basename === "." || basename === "..") throw new TransferError("Invalid destination filename", "DESTINATION_INVALID");
   const requestedParent = path.dirname(path.resolve(destination));
@@ -207,6 +212,7 @@ async function transferOnce(openOriginal: OpenOriginal, destination: string, opt
         offset += result.bytesWritten;
       }
       count = next;
+      reportBytes(count);
     }
     if (count === 0) throw new TransferError("Empty original body", "INTEGRITY_LENGTH");
     if (announced !== undefined && count !== announced) throw new TransferError("Original body truncated", "TRANSFER_TRUNCATED", true);
@@ -319,7 +325,7 @@ export async function transferOriginal(openOriginal: OpenOriginal, destination: 
     for (let attempt = 0; ; attempt++) {
       checkSignal(signal);
       try {
-        return await transferOnce(openOriginal, destination, options, signal);
+        return await transferOnce(openOriginal, destination, options, signal, attempt + 1);
       } catch (err) {
         checkSignal(signal);
         if (!retryable(err) || attempt >= retries) throw err;

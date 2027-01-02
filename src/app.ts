@@ -2,7 +2,7 @@ import { ensureStateScope, resolveRuntimeConfig } from "./config/runtime";
 import { databaseLoaded, loadDatabase, runDownloader } from "./core/downloader";
 import { resolveOutputPath } from "./config/paths";
 import type { AppConfig } from "./lib/config";
-import type { CliArgs, DownloadRunResult } from "./lib/types";
+import type { CliArgs, DownloadRunResult, DownloadProgress } from "./lib/types";
 import { CancellationError, ConfigurationError, toErrorMessage, ValidationError } from "./lib/errors";
 import { configureLogging, logError } from "./lib/logger";
 
@@ -22,7 +22,7 @@ export const run = async (argv?: CliArgs, resolved?: AppConfig): Promise<number>
   return 0;
 };
 
-export async function executeDownload(argv: CliArgs, resolved?: AppConfig): Promise<DownloadRunResult> {
+export async function executeDownload(argv: CliArgs, resolved?: AppConfig, onProgress?: (progress: DownloadProgress) => void): Promise<DownloadRunResult> {
   if (!resolved && (argv["api-key"] || argv["save-config"] || argv["reset-config"])) {
     throw new ConfigurationError("Legacy plaintext credential/config options are not supported.");
   }
@@ -33,7 +33,7 @@ export async function executeDownload(argv: CliArgs, resolved?: AppConfig): Prom
   const effective = { ...config, defaultOutput: resolveOutputPath(argv.output ?? config.defaultOutput), saveConfig: false };
   ensureStateScope(effective);
   configureLogging({ secrets: [effective.apiKey] });
-  return runDownloader({ ...argv, output: effective.defaultOutput }, effective);
+  return runDownloader({ ...argv, output: effective.defaultOutput }, effective, onProgress);
 }
 
 export const handleFatalError = async (err: unknown): Promise<number> => {

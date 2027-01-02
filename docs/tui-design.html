@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Immich Album Downloader · Desain TUI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10141b;color:#e5e9ef;font:15px system-ui}
+main{max-width:1250px;margin:auto;padding:32px 20px}
+h1{font-size:24px;margin:0 0 8px}
+p{color:#afbac9;line-height:1.5}
+nav,.controls{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0}
+button,select{font:inherit;color:inherit;background:#27303e;border:1px solid #465166;padding:8px 14px;border-radius:5px;cursor:pointer}
+button[aria-pressed=true]{background:#ffbf61;color:#151a22}
+article{margin:38px 0}
+h2{font-size:18px;font-weight:550}
+.viewport{overflow:auto}
+.terminal{--bg:#151a22;--panel:#202733;--muted:#a7b3c4;--accent:#ffbf61;--text:#e5e9ef;background:var(--bg);color:var(--text);font:clamp(14px,1.83vw,24px)/1.5 Menlo,Consolas,monospace;width:80ch;height:36em;display:grid;grid-template-rows:3em 30em 3em;white-space:pre;overflow:hidden}
+header,footer,aside{background:var(--panel)}
+header,footer{padding:0 2ch;display:flex;align-items:center;justify-content:space-between}
+header strong,b{color:var(--accent)}
+section{display:grid;min-height:0;grid-template-columns:48ch 32ch}
+section>div,aside{padding:1.5em 2ch 0}
+section>div:only-child{grid-column:1/-1;padding-left:3ch}
+.row{height:1.5em}
+.focus{background:var(--accent);color:var(--bg);font-weight:bold;margin:0 -2ch;padding:0 2ch}
+.field{background:var(--panel);width:43ch;padding-left:1ch}
+.muted{color:var(--muted)}
+kbd{font:inherit;background:#384351;padding:0 1ch}
+.bar{background:#384351;display:inline-block;vertical-align:middle;height:1em;width:62ch}
+.bar i{display:block;background:var(--accent);height:100%}
+.plain .terminal{--bg:#101010;--panel:#101010;--text:white;--muted:white;--accent:white}
+.plain kbd{background:none;text-decoration:underline}
+.plain .bar{background:#555}
+@media print{nav,.controls,p{display:none}article{break-inside:avoid}body{print-color-adjust:exact} .terminal{font-size:11pt}}
+</style>
+<main>
+<h1>Immich Album Downloader</h1>
+<p>Desain TUI · 80 × 24 · Data contoh. Gunakan filter untuk meninjau alur. Gulir horizontal pada layar kecil.</p>
+<nav></nav>
+<div class="controls"><button id="mono" aria-pressed="false">Tanpa warna</button><select aria-label="Pilih layar"></select></div>
+<div id="gallery"></div>
+</main>
+<script>
+const gallery=document.querySelector('#gallery')
+const picker=document.querySelector('select')
+const groups=new Set()
+const normal='rumah  ·  Terhubung'
+const escapeText=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function rows(text){
+ return text.split('\n').map(line=>{
+  const style=({'!':'focus','~':'muted','>':'field','+':'title'})[line[0]]
+  const content=escapeText(style?line.slice(1):line)
+  return '<div class="row '+(style||'')+'">'+(style==='title'?'<b>'+content+'</b>':content)+'</div>'
+ }).join('')
+}
+function screen(group,title,body,keys,side='',status=normal){
+ groups.add(group)
+ const article=document.createElement('article')
+ article.dataset.group=group
+ article.id='screen-'+gallery.children.length
+ const footer=keys.split('|').map(k=>'<span><kbd>'+k.split(' ')[0]+'</kbd> '+k.slice(k.indexOf(' ')+1)+'</span>').join('')
+ article.innerHTML='<h2>'+title+'</h2><div class="viewport"><div class="terminal"><header><span><strong>Immich</strong>  /  '+group+'</span><span class="muted">'+status+'</span></header><section><div>'+rows(body)+'</div>'+(side?'<aside>'+rows(side)+'</aside>':'')+'</section><footer>'+footer+'</footer></div></div></div>'
+ gallery.append(article)
+ picker.add(new Option(title,article.id))
+}
+const setup='Setup',album='Album',download='Unduhan',jobs='Riwayat',profiles='Profil',settings='Pengaturan',verify='Verifikasi'
+const path='~/Pictures/Immich'
+const form='Hubungkan ke server\n\n~URL server\n>https://foto.example.org\n\n~API key\n>••••••••••••••••••••\n\n~Folder tujuan\n>'+path+'          Pilih ▸'
+const setupKeys='Tab Pindah|↑↓ Pilih|Enter Lihat album'
+screen(setup,'Bahasa antarmuka','Pilih bahasa\n\n!›  Bahasa Indonesia\n   English\n\n~Pilihan ini bisa diubah di Pengaturan.','↑↓ Pilih|Enter Lanjut','','ID  /  EN')
+screen(setup,'Koneksi baru',form.replace('>https://foto.example.org','!https://foto.example.org').replace('••••••••••••••••••••','Tempel API key')+'\n\n~Nama profil\n>rumah','Tab Pindah|Ctrl+V Tempel|Enter Periksa koneksi','API key Immich\n\n~Buka Pengaturan akun\n~di Immich, lalu pilih\n~API Keys.','Profil baru')
+screen(setup,'Pilih folder','~/Pictures\n\n   ..\n   Arsip/\n!›  Immich/\n   Kamera/\n\n~Tujuan\n'+path,'↑↓ Navigasi|→ Buka|N Folder baru|Enter Pilih|Esc Kembali','','Profil baru')
+screen(setup,'Folder baru','Folder induk\n~/Pictures\n\n~Nama folder\n!Immich\n\n~Folder akan dibuat di\n'+path,'Enter Buat folder|Esc Kembali','','Profil baru')
+screen(setup,'Validasi koneksi',form,'Esc Batalkan','+Memeriksa koneksi\n\n✓  Server ditemukan\n✓  Immich 4.0.1\n›  Memeriksa akses album','Profil baru')
+screen(setup,'Koneksi gagal',form.replace('>••','!••'),'Tab Pindah|Enter Coba lagi','+Akses ditolak\n\nPeriksa API key dan izin\nuntuk membaca album.\n\n~album.read\n~asset.read\n~asset.download','Profil baru')
+screen(setup,'Simpan profil',form+'\n\n~Penyimpanan API key\n!●  Gunakan untuk sesi ini\n ○  Simpan di perangkat\n\n~Masukkan key lagi saat membuka TUI.','Tab Pindah|↑↓ Pilih|Enter Lihat album','+✓  Terhubung\n\nImmich 4.0.1\n28 album tersedia\n\n~Profil  rumah','ID  /  EN')
+screen(setup,'Masuk kembali','rumah\n~https://foto.example.org\n\n~API key\n!••••••••••••••••••••\n\n□  Simpan di perangkat','Tab Pindah|Enter Hubungkan|P Ganti profil','','rumah  ·  Perlu API key')
+const list='~ /  Cari album                    28 album\n\n~Nama                                  Aset\n\n■  Bali 2026                            52\n!■  Bandung                              32\n□  Keluarga                            128\n□  Lombok                               45\n□  Pernikahan                          301\n□  Surabaya                             18\n□  Tahun baru                           74\n□  Ubud                                 26\n□  Yogyakarta                           83\n□  Ziarah                               12\n\n\n~1–10 dari 28'
+const detail='Bandung\n\n~32 aset\n~Diperbarui 14 Jun 2026\n\n\n+Pilihan\n2 album · 84 file\n\nBali 2026                 52\nBandung                   32\n\n\n~Tujuan\n'+path+'\n\n+Pratinjau  →'
+const albumKeys='Space Pilih|Ctrl+A Semua hasil|P Profil|Enter Pratinjau'
+screen(album,'Dashboard',list,albumKeys,detail)
+screen(album,'Dashboard dengan pekerjaan tertunda',list.replace('~ /  Cari album                    28 album','!›  Lanjutkan unduhan      56 / 84 file').replace('!■','■'),'Enter Lanjutkan|↓ Album|H Riwayat','+Unduhan terputus\n\nBali 2026 + Bandung\n56 / 84 file\n\n~Profil  rumah\n'+path+'\n\n~Terakhir aktif  14.32')
+screen(album,'Pencarian dan pilihan tersembunyi','!/  Bali\n\n~Nama                                  Aset\n\n■  Bali 2026                            52\n□  Bali 2025 · 76aa                     48\n□  Bali 2025 · 40bc                     16\n\n~3 hasil','Esc Hapus filter|Ctrl+A Semua hasil|Enter Pratinjau',detail.replace('Bandung','Bali 2026').replace('32 aset','52 aset').replace('2 album · 84 file','2 album · 84 file\n~1 di luar filter').replace('\n\n\n+Pilihan','\n\n+Pilihan'))
+screen(album,'Detail album','Bali 2025\n\n~UUID\n40bc1111-1111-4111-8111-111111111111\n\n~Aset\n16\n\n~Terakhir diperbarui\n14 Jun 2026','Space Pilih|Esc Kembali')
+screen(album,'Seluruh koleksi','Pilih semua album yang bisa diakses?\n\n28 album termasuk hasil di luar filter.\n\n!›  Pilih 28 album\n   Kembali','↑↓ Pilih|Enter Konfirmasi|Esc Kembali')
+screen(album,'Daftar kosong','Belum ada album yang bisa diakses.\n\n~Periksa akun yang digunakan oleh API key.','R Muat ulang|P Ganti profil|D Periksa koneksi')
+screen(album,'Pencarian tanpa hasil','!/  Tokyo\n\nTidak ada album yang cocok.','Esc Hapus filter|Ctrl+U Bersihkan','+Pilihan\n2 album · 84 file\n~2 di luar filter')
+screen(download,'Menghitung rencana','Menyiapkan pratinjau\n\n✓  Bali 2026 · 52 file\n›  Bandung · memeriksa file lokal\n\n~Tujuan\n'+path,'Esc Batalkan')
+const preview='Bali 2026 + Bandung\n~'+path+'\n\n+84 file · 616 MB\n\nBaru                              80\nTerverifikasi, akan dilewati       4\nKonflik                            0\n\n~5 transfer paralel · timeout 180 detik\n\n!›  Mulai unduhan'
+screen(download,'Pratinjau',preview,'Esc Ubah pilihan|S Pengaturan|Enter Mulai')
+screen(download,'Pratinjau dengan konflik',preview.replace('80','79').replace('Konflik                            0','Konflik                            1').replace('Mulai unduhan','Lihat konflik'),'Esc Ubah pilihan|Enter Detail|D Unduh file lain')
+const progress='Bali 2026 + Bandung                                      56 / 84\n\n@67\n\n12,4 MB/dtk                                      Sisa ≈ 24 detik\n\n~52 Berhasil       4 Dilewati       0 Gagal       0 Konflik\n\n\nTransfer aktif\n\nIMG_2034.HEIC           @63                 3,2 / 5 MB\n\nVID_0281.MOV            @50                 48 / 96 MB\n\n~Tujuan  '+path
+screen(download,'Transfer aktif',progress,'L Aktivitas|Esc Batalkan|Ctrl+C Hentikan')
+screen(download,'Aktivitas transfer','~Waktu       Album           File                    Hasil\n\n14.32.08    Bandung         IMG_2032.HEIC           Selesai\n14.32.07    Bali 2026       IMG_2031.HEIC           Dilewati\n!14.32.06    Bandung         VID_0280.MOV            Coba lagi\n\n~Respons server terlambat · Percobaan 2 dari 4','↑↓ Navigasi|Esc Progres')
+screen(download,'Konfirmasi pembatalan','Hentikan unduhan?\n\n56 dari 84 file sudah diproses.\nKamu bisa melanjutkan pekerjaan ini dari Riwayat.\n\n!›  Tetap mengunduh\n   Hentikan','↑↓ Pilih|Enter Konfirmasi|Esc Kembali')
+screen(download,'Penghentian aman','Menghentikan transfer…\n\n~Menunggu transfer aktif berhenti dan menyimpan status.\n\n56 / 84 file','Ctrl+C Penghentian diminta')
+screen(download,'Unduhan terputus','+Unduhan dihentikan\n\n52 berhasil · 4 dilewati · 28 belum selesai\n~'+path+'\n\n!›  Lanjutkan unduhan\n   Kembali ke album','↑↓ Pilih|Enter Konfirmasi|H Riwayat')
+screen(download,'Ringkasan selesai','+84 file diproses\n\n80 berhasil · 4 dilewati\n~'+path+'\n\n!›  Verifikasi file lokal\n   Kembali ke album','↑↓ Pilih|Enter Konfirmasi|H Riwayat')
+screen(download,'Hasil sebagian','82 dari 84 file selesai\n\n78 berhasil · 4 dilewati · 1 gagal · 1 konflik\n\n!›  VID_0281.MOV        Timeout\n   IMG_2034.HEIC       File lokal sudah ada','Enter Detail|R Lanjutkan|H Riwayat')
+screen(download,'Detail kegagalan','VID_0281.MOV\n\nWaktu transfer melebihi 180 detik.\n\n!›  Ubah timeout dan lanjutkan\n   Kembali','Enter Pilih|Esc Kembali')
+screen(download,'Detail konflik','IMG_2034.HEIC\n\n~File lokal\n~/Pictures/Immich/Bali 2026/IMG_2034.HEIC\n\nFile sudah ada dan belum terverifikasi.\nPeriksa file di folder tujuan sebelum mencoba lagi.\n\n+File lokal dipertahankan.','Esc Kembali|V Verifikasi')
+screen(jobs,'Daftar pekerjaan','~Terakhir aktif     Album                   Status\n\n!14 Jun  14.32      Bali 2026 + Bandung     Terputus   56 / 84\n 12 Jun  09.10      Lombok                  Selesai    45 / 45','↑↓ Navigasi|Enter Detail|R Lanjutkan|Esc Album')
+screen(jobs,'Detail pekerjaan dan resume','Bali 2026 + Bandung\n~11111111-1111-4111-8111-111111111111\n\n~Tujuan\n'+path+'\n\n56 / 84 file · 28 tersisa\n\n!›  Lanjutkan 28 file\n   Atur timeout dan transfer paralel','Enter Pilih|Esc Riwayat')
+screen(jobs,'Riwayat kosong','Belum ada pekerjaan untuk profil rumah di folder ini.','Esc Album|P Ganti profil')
+screen(verify,'Verifikasi lokal','Memeriksa file lokal\n\n@67\n\n56 / 84 file\n~IMG_2034.HEIC\n\n~Membandingkan hash dengan catatan transfer.','Esc Batalkan','','rumah  ·  Lokal')
+screen(verify,'Hasil verifikasi','+84 file diperiksa\n\n84 cocok · 0 hilang · 0 berubah · 0 konflik\n\n~'+path,'Enter Album|H Riwayat','','rumah  ·  Lokal')
+screen(verify,'Perbedaan lokal','82 cocok · 1 hilang · 1 berubah\n\n!›  IMG_2034.HEIC     Berubah\n   VID_0281.MOV      Hilang\n\n~'+path,'Enter Detail|Esc Kembali','','rumah  ·  Lokal')
+screen(profiles,'Pilih profil','~Nama           Server                       API key\n\n!● rumah        foto.example.org             Tersimpan\n  kantor       kantor.example.org           Perlu login','Enter Gunakan|N Tambah|E Edit|D Hapus|Esc Album')
+screen(profiles,'Edit profil','rumah\n\n~URL server\n>https://foto.example.org\n~Keluar dulu untuk mengubah URL.\n\n~Folder tujuan\n!'+path+'\n\n   Keluar dan hapus API key tersimpan','Tab Pindah|Enter Simpan|Esc Kembali')
+screen(profiles,'Hapus profil','Hapus profil rumah dan API key tersimpan?\n\nFile media dan riwayat transfer tetap tersimpan.\n\n!›  Batal\n   Hapus profil','↑↓ Pilih|Enter Konfirmasi|Esc Kembali')
+screen(profiles,'Keluar dari profil','Hapus API key tersimpan untuk rumah?\n\n~Masukkan key lagi untuk mengakses server.\n\n!›  Batal\n   Keluar','↑↓ Pilih|Enter Konfirmasi|Esc Kembali')
+screen(settings,'Preferensi dan transfer','~Pengaturan sesi\n\n!Transfer paralel                  5\n Timeout unduhan                   180 detik\n Percobaan ulang                   3\n Sertifikat CA privat              Sistem\n\n~Preferensi\n Bahasa                            Indonesia\n Folder tujuan                     '+path,'↑↓ Navigasi|Enter Edit|R Default|Esc Kembali')
+screen(settings,'Sertifikat privat','~Path file CA\n!/Users/ana/certs/immich.pem\n\n~Periksa koneksi sebelum menerapkan pengaturan.','Tab Lengkapi|Enter Periksa|Esc Kembali')
+screen(settings,'Diagnostik koneksi','+✓  Server 4.0.1\n✓  Akses album\n✓  Folder tujuan\n\n~'+path,'R Periksa ulang|Esc Kembali')
+screen(settings,'Bantuan keyboard','~Album\n/       Cari album\nSpace   Pilih album\nCtrl+A  Pilih semua hasil\nA       Pilih seluruh koleksi\nI       Detail album\n\n~Navigasi\nP       Profil           H       Riwayat\nS       Pengaturan       V       Verifikasi\nD       Diagnostik       Q       Keluar\n?       Bantuan          Esc     Kembali','Esc Tutup')
+screen(album,'Terminal sempit','/ Cari album\n\n!■ Bandung                  32\n■ Bali 2026                52\n□ Lombok                   45\n\n2 album · 84 file','Space Pilih|Enter Lanjut')
+const narrow=gallery.lastElementChild.querySelector('.terminal')
+narrow.style.width='40ch'
+narrow.querySelector('section').style.gridTemplateColumns='40ch'
+narrow.querySelector('header span:last-child').textContent='rumah'
+for(const row of document.querySelectorAll('.row')){
+ if(!row.textContent.includes('@'))continue
+ row.innerHTML=row.textContent.replace(/@(\d+)/,(_,n)=>'<span class="bar" style="width:'+(row.textContent.startsWith('@')?62:24)+'ch"><i style="width:'+n+'%"></i></span> '+n+'%')
+}
+const nav=document.querySelector('nav')
+for(const group of ['Semua',...groups]){
+ const button=document.createElement('button')
+ button.textContent=group
+ button.setAttribute('aria-pressed',group==='Semua')
+ button.onclick=()=>{
+  for(const b of nav.children)b.setAttribute('aria-pressed',b===button)
+  for(const a of gallery.children)a.hidden=group!=='Semua'&&a.dataset.group!==group
+  for(const option of picker.options)option.hidden=document.getElementById(option.value).hidden
+  picker.value=gallery.querySelector('article:not([hidden])').id
+ }
+ nav.append(button)
+}
+picker.onchange=()=>document.getElementById(picker.value).scrollIntoView()
+document.querySelector('#mono').onclick=e=>e.target.setAttribute('aria-pressed',document.body.classList.toggle('plain'))
+</script>
+</html>

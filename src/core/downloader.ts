@@ -9,7 +9,8 @@ import { AppError, CancellationError, IncompleteEnumerationError, ValidationErro
 import { isInteractive } from "../lib/helpers";
 import { checkHealthOrThrow } from "../lib/health";
 import { log, logWarn } from "../lib/logger";
-import type { CliArgs, DownloadRunResult, ImmichAlbum } from "../lib/types";
+import type { CliArgs, DownloadRunResult, ImmichAlbum, DownloadProgress } from "../lib/types";
+import { membershipFingerprint } from "../lib/membership";
 import { formatOutputFileMode, PRIVATE_OUTPUT_MODE, requireSupportedOutputMode } from "../lib/outputFileMode";
 import { withTransferJob, type JobScope, type DownloadAlbumResult } from "../lib/download";
 import { id as checkedAlbumId } from "../immich/contracts/normalize";
@@ -137,7 +138,7 @@ const selectTargets = async (options: CliArgs, albums: ImmichAlbum[]): Promise<I
   return selectedAlbums;
 };
 
-export const runDownloader = async (options: CliArgs, config: AppConfig): Promise<DownloadRunResult> => {
+export const runDownloader = async (options: CliArgs, config: AppConfig, onProgress?: (progress: DownloadProgress) => void): Promise<DownloadRunResult> => {
   if (options["dry-run"]) options.verbose = true;
 
   setupSignalHandlers();
@@ -190,6 +191,10 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     }
   }
 
+  if (options.expectedMembership && membershipFingerprint(targets) !== options.expectedMembership) {
+    throw new AppError("Album membership changed since preview. Review the new selection.", "STATE_PLAN_CHANGED");
+  }
+
   const aggregate: DownloadRunResult = {
     mode: options["dry-run"] ? "dry-run" : options["resume-job"] ? "resume-job" : options["resume-failed"] ? "resume-failed" : "download",
     resumedFrom:options["resume-job"],
@@ -205,6 +210,13 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
     if (complete) aggregate.completedAlbums++;
   };
   const execute = async (job?: JobScope): Promise<DownloadRunResult> => {
+  let completedBytes = 0;
+  let currentAlbumBytes = 0;
+  let completedConflicts = 0;
+  let currentAlbumConflicts = 0;
+  const totalPlanned = job
+    ? [...job.plans.values()].reduce((sum, plan) => sum + plan.entries.length + plan.missing, 0)
+    : membershipCount;
   if(job){aggregate.jobId=job.jobId;aggregate.fileMode=formatOutputFileMode(job.fileMode);}
   for (const [i, album] of targets.entries()) {
     if (cancellationToken.isCancelled()) {
@@ -243,7 +255,28 @@ export const runDownloader = async (options: CliArgs, config: AppConfig): Promis
         limitSize: options["limit-size"],
         config,
         job,
+        onProgress: onProgress ? progress => {
+          currentAlbumBytes = progress.downloadedBytes;
+          currentAlbumConflicts = progress.conflicts;
+          onProgress({
+            ...progress,
+            jobId: aggregate.jobId,
+            current: aggregate.downloaded + aggregate.skipped + aggregate.failed + progress.current,
+            total: totalPlanned,
+            downloaded: aggregate.downloaded + progress.downloaded,
+            skipped: aggregate.skipped + progress.skipped,
+            failed: aggregate.failed + progress.failed,
+            downloadedBytes: completedBytes + progress.downloadedBytes,
+            conflicts: completedConflicts + progress.conflicts,
+            // Byte totals are per album. A whole-job byte total is not available.
+            totalBytes: 0,
+          });
+        } : undefined,
       });
+      completedBytes += currentAlbumBytes;
+      currentAlbumBytes = 0;
+      completedConflicts += currentAlbumConflicts;
+      currentAlbumConflicts = 0;
       const values = [summary?.planned, summary?.downloaded, summary?.skipped, summary?.failed, summary?.filtered, summary?.localVerified];
       if (!summary || !values.every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0)
         || summary.planned !== summary.downloaded + summary.skipped + summary.failed

@@ -31,6 +31,7 @@
   "files": [
     "dist",
     "docs/*.md",
+    "docs/tui-design.html",
     "CHANGELOG.md",
     "README.md",
     "USAGE.md",
@@ -52,7 +53,8 @@
     "inquirer": "^9.3.8",
     "yargs": "^17.7.2",
     "commander": "15.1.0",
-    "@clack/prompts": "1.9.1"
+    "@clack/prompts": "1.9.1",
+    "string-width": "4.2.3"
   },
   "devDependencies": {
     "@types/inquirer": "9.0.10",
