@@ -306,3 +306,27 @@ test("group SIGINT during partial bytes preserves an exact resumable job", {
   const result = await invoke("python3", [path.join(project, "test/fixtures/tui-workflow.py"), "--group-signal", "--partial"], process.env, project);
   assert.equal(result.code, 0, result.output);
 });
+
+test("profile switch never sends an environment key to a different origin", {
+  skip: process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0,
+  timeout: 60000,
+}, async () => {
+  const result = await invoke("python3", [path.join(project, "test/fixtures/tui-cross-profile.py")], process.env, project);
+  assert.equal(result.code, 0, result.output);
+});
+
+test("long duplicate labels and hidden selections remain visible at 40 by 12", {
+  skip: process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0,
+  timeout: 60000,
+}, async () => {
+  const result = await invoke("python3", [path.join(project, "test/fixtures/tui-duplicates.py"), "--short"], process.env, project);
+  assert.equal(result.code, 0, result.output);
+});
+
+test("removing the active saved key returns to login and clears the session", {
+  skip: process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0,
+  timeout: 60000,
+}, async () => {
+  const result = await invoke("python3", [path.join(project, "test/fixtures/tui-workflow.py"), "--remove-key"], process.env, project);
+  assert.equal(result.code, 0, result.output);
+});
